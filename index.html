@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f4efe3">
+<link rel="icon" href="data:,">
+<title>Journal</title>
+<style>
+:root{color-scheme:only light}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#f4efe3}
+body{--bg:#f4efe3;--ink:#1e1c19;--soft:#675f53;--faint:#8c8272;--line:#d9d0bc;--red:#b6372a;--wash:rgba(182,55,42,.09);color:var(--ink);font:500 17px/24px "Segoe UI",system-ui,sans-serif}
+button,a{font:inherit;color:inherit}
+.page{width:100%;max-width:430px;min-height:100%;margin:0 auto;padding:22px 24px 28px;display:flex;flex-direction:column}
+.hero{display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:6px}
+.hero h1{font:700 34px/34px "Segoe UI",system-ui,sans-serif;letter-spacing:-.04em}
+.hero .sub,.lab,.nolimit,.sync{font:700 15px/20px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;color:var(--faint)}
+.hero .sub{font-size:18px;line-height:24px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
+.chip{border:2px solid var(--line);border-radius:999px;padding:5px 14px;background:transparent;font:700 15px/20px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;color:var(--soft);cursor:pointer}
+.chip.on{border-color:var(--red);background:var(--wash);color:var(--red)}
+.stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:12px 0}
+.record{width:196px;height:196px;border:0;border-radius:50%;background:var(--red);color:var(--bg);font:700 28px/32px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;cursor:pointer}
+.record:disabled{opacity:.55}
+.ring{position:relative;width:196px;height:196px;display:flex;align-items:center;justify-content:center}
+.ring i{position:absolute;border:2px solid var(--red);border-radius:50%}
+.ring i:nth-child(1){inset:0;opacity:.25}
+.ring i:nth-child(2){inset:18px;opacity:.5}
+.ring i:nth-child(3){inset:36px;opacity:1;background:var(--wash)}
+.dot{width:22px;height:22px;border-radius:50%;background:var(--red);position:relative;z-index:1}
+.elapsed{font:600 40px/44px "Segoe UI",system-ui,sans-serif;letter-spacing:-.04em;margin-top:18px;color:var(--faint);font-variant-numeric:tabular-nums}
+.elapsed.idle{margin-top:14px;font-size:22px;line-height:28px}
+.listen{margin-top:2px;font:700 18px/24px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;color:var(--red)}
+.nolimit{margin-top:6px}
+.prompts{border:2px solid var(--line);border-radius:12px;padding:10px 14px;margin-top:12px}
+.prompts .h{display:flex;justify-content:space-between;margin-bottom:2px}
+.prompts .h button{border:0;background:transparent;padding:0;cursor:pointer}
+.row{display:flex;gap:10px;align-items:baseline;padding:3px 0}
+.row .n{width:16px;font:700 18px/22px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;color:var(--red)}
+.row .t{font:500 15px/20px "Segoe UI",system-ui,sans-serif;color:var(--soft);text-align:left}
+.ctl{display:flex;gap:10px;justify-content:center;margin-top:14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 16px;border:2px solid var(--red);border-radius:999px;background:transparent;color:var(--red);font:700 15px/22px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;cursor:pointer;text-decoration:none}
+.btn.solid{background:var(--red);color:#f4efe3;border-color:var(--red)}
+.btn.quiet{border-color:var(--line);color:var(--soft)}
+.sync{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:12px}
+.sync b{width:8px;height:8px;border-radius:50%;background:#4b7a4a}
+.note{margin-top:8px;text-align:center;color:var(--soft);font:500 15px/21px "Segoe UI",system-ui,sans-serif}
+.plain{margin-top:18px}
+.plain .name{margin-top:8px;font:700 22px/28px "Segoe UI",system-ui,sans-serif;color:var(--red)}
+.foot{margin-top:auto;display:flex;justify-content:center;padding-top:16px}
+.wake{display:none}
+body.dim{background:#000}
+body.dim .page{visibility:hidden}
+body.dim .wake{display:block;position:fixed;inset:0;border:0;background:#000;color:#111;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="page" id="page"></div>
+<button type="button" class="wake" id="wake">lit</button>
+<script src="config.js"></script>
+<script>
+var EXEC = String(window.DANOS_EXEC || '').trim();
+var BACK = String(window.DANOS_BACK || '').trim();
+var CHUNK = 1024 * 1024;
+var BLOCK = 256 * 1024;
+var TAGS = [['nightly', 'Nightly'], ['money', 'Money'], ['idea', 'Idea']];
+var PROMPTS = ['A win today', 'Energy and mood', 'Learned, or stuck on', "Tomorrow: if it's ___, then I'll ___"];
+var ticket = readTicket();
+var picked = chicagoHour() >= 18 ? 'nightly' : '';
+var privateOn = false;
+var promptsOpen = true;
+var screen = '';
+var live = null;
+var uploads = [];
+var sliceChain = Promise.resolve();
+var lastUp = 0;
+try { promptsOpen = localStorage.getItem('danos.journal.prompts') !== 'hide'; } catch (err) {}
+
+function readTicket() {
+  var hash = String(location.hash || '');
+  var value = '';
+  if (hash.indexOf('#t=') === 0) value = decodeURIComponent(hash.slice(3).split('&')[0]);
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (err) {}
+  return value;
+}
+
+function el(tag, className, text) {
+  var node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function chicagoHour(date) {
+  try {
+    var fmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', hourCycle: 'h23' });
+    var parts = fmt.formatToParts(date || new Date());
+    var i, hour = 0;
+    for (i = 0; i < parts.length; i++) if (parts[i].type === 'hour') hour = Number(parts[i].value);
+    if (hour === 24) hour = 0;
+    return hour;
+  } catch (err) {
+    return (date || new Date()).getHours();
+  }
+}
+
+function chicagoStamp() {
+  try {
+    var fmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'short', day: 'numeric' });
+    return fmt.format(new Date()).replace(',', ' ·');
+  } catch (err) {
+    return '';
+  }
+}
+
+function clock(total) {
+  var s = Math.max(0, Math.floor(total));
+  var m = Math.floor(s / 60);
+  var r = s % 60;
+  return m + ':' + (r < 10 ? '0' : '') + r;
+}
+
+function header(title, sub) {
+  var hero = el('div', 'hero');
+  hero.appendChild(el('h1', '', title));
+  hero.appendChild(el('div', 'sub', sub || ''));
+  return hero;
+}
+
+function chipRow() {
+  var row = el('div', 'chips');
+  var i;
+  for (i = 0; i < TAGS.length; i++) {
+    (function (tag, label) {
+      var btn = el('button', 'chip' + (picked === tag ? ' on' : ''), label);
+      btn.type = 'button';
+      btn.addEventListener('click', function () { picked = tag; show(screen); });
+      row.appendChild(btn);
+    })(TAGS[i][0], TAGS[i][1]);
+  }
+  var priv = el('button', 'chip' + (privateOn ? ' on' : ''), 'Private');
+  priv.type = 'button';
+  priv.addEventListener('click', function () { privateOn = !privateOn; show(screen); });
+  row.appendChild(priv);
+  return row;
+}
+
+function promptCard() {
+  var box = el('div', 'prompts');
+  var head = el('div', 'h');
+  head.appendChild(el('span', 'lab', 'if you want a nudge'));
+  var toggle = el('button', 'lab', promptsOpen ? 'hide' : 'show');
+  toggle.type = 'button';
+  toggle.addEventListener('click', function () {
+    promptsOpen = !promptsOpen;
+    try { localStorage.setItem('danos.journal.prompts', promptsOpen ? 'show' : 'hide'); } catch (err) {}
+    show(screen);
+  });
+  head.appendChild(toggle);
+  box.appendChild(head);
+  if (!promptsOpen) return box;
+  var i;
+  for (i = 0; i < PROMPTS.length; i++) {
+    var line = el('div', 'row');
+    line.appendChild(el('span', 'n', String(i + 1)));
+    line.appendChild(el('span', 't', PROMPTS[i]));
+    box.appendChild(line);
+  }
+  return box;
+}
+
+function backButton() {
+  var btn = el('button', 'btn quiet', 'Back to Dan OS');
+  btn.type = 'button';
+  btn.addEventListener('click', function () {
+    if (BACK.indexOf('https://') === 0) location.href = BACK;
+    else history.back();
+  });
+  return btn;
+}
+
+function show(mode, extra) {
+  screen = mode;
+  var page = document.getElementById('page');
+  page.textContent = '';
+  if (mode === 'setup') return staticScreen(page, 'Not configured', 'This recorder has no exec URL yet. Put it in config.js, then reload.');
+  if (mode === 'expired') return staticScreen(page, 'Expired', 'Open Journal from Dan OS again.');
+  if (mode === 'mic') return micScreen(page, extra);
+  if (mode === 'saved') return savedScreen(page, extra);
+  if (mode === 'saving') return savingScreen(page);
+  recordScreen(page, mode === 'recording');
+}
+
+function staticScreen(page, title, copy) {
+  page.appendChild(header(title, chicagoStamp()));
+  page.appendChild(el('p', 'note plain', copy));
+  if (title === 'Expired') {
+    var foot = el('div', 'foot');
+    foot.appendChild(backButton());
+    page.appendChild(foot);
+  }
+}
+
+function micScreen(page, err) {
+  page.appendChild(header('Mic blocked', chicagoStamp()));
+  var box = el('div', 'plain');
+  box.appendChild(el('div', 'name', err && err.name ? String(err.name) : 'Error'));
+  box.appendChild(el('p', 'note', 'On iPhone, open Settings, then Apps, then Safari or Chrome, then Microphone, and turn the switch on. Each browser has its own switch.'));
+  page.appendChild(box);
+}
+
+function savedScreen(page, info) {
+  page.appendChild(header('Saved', chicagoStamp()));
+  var stage = el('div', 'stage');
+  stage.appendChild(el('div', 'elapsed', info && info.length ? info.length : ''));
+  if (info && info.early) stage.appendChild(el('p', 'note', 'Stopped early. The part you got is saved.'));
+  page.appendChild(stage);
+  var foot = el('div', 'foot');
+  foot.appendChild(backButton());
+  page.appendChild(foot);
+}
+
+function savingScreen(page) {
+  page.appendChild(header('Saving', chicagoStamp()));
+  var stage = el('div', 'stage');
+  stage.appendChild(el('p', 'note', navigator.onLine === false ? 'Saved on this phone. It will upload when you are back online.' : 'Saving to Drive.'));
+  page.appendChild(stage);
+  var foot = el('div', 'foot');
+  foot.appendChild(backButton());
+  page.appendChild(foot);
+}
+
+function recordScreen(page, recording) {
+  page.appendChild(header('Journal', chicagoStamp()));
+  page.appendChild(chipRow());
+  var stage = el('div', 'stage');
+  if (!recording) {
+    var go = el('button', 'record', 'Record');
+    go.type = 'button';
+    go.addEventListener('click', startRecording);
+    stage.appendChild(go);
+    stage.appendChild(el('div', 'elapsed idle', '0:00'));
+    stage.appendChild(el('div', 'nolimit', 'no time limit. take your time.'));
+  } else {
+    var ring = el('div', 'ring');
+    ring.appendChild(el('i'));
+    ring.appendChild(el('i'));
+    ring.appendChild(el('i'));
+    ring.appendChild(el('span', 'dot'));
+    stage.appendChild(ring);
+    stage.appendChild(el('div', 'elapsed', live && live.started ? clock((Date.now() - live.started) / 1000) : '0:00'));
+    stage.lastChild.id = 'elapsed';
+    stage.appendChild(el('div', 'listen', live && live.paused ? 'paused' : 'listening…'));
+    stage.appendChild(el('div', 'nolimit', 'no time limit. take your time.'));
+  }
+  page.appendChild(stage);
+  page.appendChild(promptCard());
+  if (recording) {
+    var ctl = el('div', 'ctl');
+    if (live && live.rec && typeof live.rec.pause === 'function') {
+      var pause = el('button', 'btn quiet', live.paused ? 'Resume' : 'Pause');
+      pause.type = 'button';
+      pause.addEventListener('click', togglePause);
+      ctl.appendChild(pause);
+    }
+    var dim = el('button', 'btn quiet', 'Dim');
+    dim.type = 'button';
+    dim.addEventListener('click', function () { document.body.classList.add('dim'); });
+    ctl.appendChild(dim);
+    var stop = el('button', 'btn solid', 'Stop & save');
+    stop.type = 'button';
+    stop.addEventListener('click', function () { stopRecording(false); });
+    ctl.appendChild(stop);
+    page.appendChild(ctl);
+    var sync = el('div', 'sync');
+    sync.appendChild(el('b'));
+    sync.appendChild(document.createTextNode(syncLine()));
+    sync.id = 'sync';
+    page.appendChild(sync);
+  }
+}
+
+function syncLine() {
+  if (!lastUp) return 'saved on this phone as you go';
+  return 'saved to Drive as you go · last ' + clock((Date.now() - lastUp) / 1000) + ' ago';
+}
+
+function togglePause() {
+  if (!live || !live.rec) return;
+  if (live.paused) {
+    if (typeof live.rec.resume === 'function') live.rec.resume();
+    live.paused = false;
+  } else if (typeof live.rec.pause === 'function') {
+    live.rec.pause();
+    live.paused = true;
+  }
+  show('recording');
+}
+
+function startRecording() {
+  if (live || !EXEC) return;
+  if (!ticket) { show('expired'); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    show('mic', { name: 'NotSupportedError' });
+    return;
+  }
+  var ask = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } };
+  navigator.mediaDevices.getUserMedia(ask).then(function (stream) {
+    var mime = pickMime();
+    if (!mime) {
+      stopTracks(stream);
+      show('mic', { name: 'NotSupportedError' });
+      return null;
+    }
+    post({ action: 'journalStart', ticket: ticket, mime: mime }).then(function (res) {
+      if (!res || !res.ok || !res.session) {
+        stopTracks(stream);
+        if (res && res.error === 'unauthorized') show('expired');
+        else noteStart();
+        return;
+      }
+      begin(stream, mime, res);
+    }).catch(function () {
+      stopTracks(stream);
+      noteStart();
+    });
+  }).catch(function (err) {
+    show('mic', err || { name: 'Error' });
+  });
+}
+
+function noteStart() {
+  show('record');
+  document.getElementById('page').appendChild(el('p', 'note', 'Could not start. Open Journal from Dan OS again.'));
+}
+
+function pickMime() {
+  var types = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'];
+  if (!window.MediaRecorder || typeof MediaRecorder.isTypeSupported !== 'function') return '';
+  var i;
+  for (i = 0; i < types.length; i++) {
+    try { if (MediaRecorder.isTypeSupported(types[i])) return types[i]; } catch (err) {}
+  }
+  return '';
+}
+
+function begin(stream, mime, res) {
+  var rec = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 32000 });
+  live = {
+    session: res.session,
+    entry: res.entry || '',
+    mime: mime,
+    rec: rec,
+    stream: stream,
+    started: Date.now(),
+    hold: new Uint8Array(0),
+    next: 1,
+    queue: [],
+    finish: null,
+    paused: false,
+    stopping: false,
+    early: false,
+    wake: null,
+    seq: 0,
+    busy: false
+  };
+  uploads.push(live);
+  rec.ondataavailable = function (ev) {
+    if (!ev.data || !ev.data.size) return;
+    var blob = ev.data;
+    sliceChain = sliceChain.then(function () { return blob.arrayBuffer(); }).then(function (buf) {
+      if (!live || live.closed) return;
+      keepSlice(live, blob);
+      appendHold(live, new Uint8Array(buf));
+      drain(live, false);
+      persist(live);
+      pump(live);
+    });
+  };
+  rec.onstop = function () {
+    sliceChain.then(function () { finishLive(); });
+  };
+  rec.start(5000);
+  if (navigator.wakeLock && navigator.wakeLock.request) {
+    navigator.wakeLock.request('screen').then(function (lock) {
+      if (!live || live.stopping) { lock.release(); return; }
+      live.wake = lock;
+    }).catch(function () {});
+  }
+  show('recording');
+}
+
+function appendHold(record, bytes) {
+  var next = new Uint8Array(record.hold.length + bytes.length);
+  next.set(record.hold, 0);
+  next.set(bytes, record.hold.length);
+  record.hold = next;
+}
+
+function drain(record, finalPass) {
+  while (record.hold.length >= CHUNK) cut(record, CHUNK);
+  if (!finalPass) return;
+  var whole = Math.floor(record.hold.length / BLOCK) * BLOCK;
+  if (whole) cut(record, whole);
+}
+
+function cut(record, n) {
+  var bytes = record.hold.subarray(0, n);
+  var copy = new Uint8Array(n);
+  copy.set(bytes);
+  record.hold = record.hold.subarray(n);
+  var rest = new Uint8Array(record.hold.length);
+  rest.set(record.hold);
+  record.hold = rest;
+  record.queue.push({ n: record.next, b64: uintToB64(copy) });
+  record.next += 1;
+}
+
+function finishLive() {
+  if (!live) return;
+  var record = live;
+  record.closed = true;
+  drain(record, true);
+  var tail = record.hold.length ? uintToB64(record.hold) : '';
+  record.hold = new Uint8Array(0);
+  record.finish = {
+    seconds: Math.round((Date.now() - record.started) / 1000),
+    stoppedEarly: !!record.early,
+    tag: picked || 'nightly',
+    privateOn: privateOn,
+    tail: tail,
+    sent: false,
+    length: clock(Math.round((Date.now() - record.started) / 1000))
+  };
+  stopTracks(record.stream);
+  releaseWake(record);
+  persist(record);
+  show('saving');
+  pump(record);
+}
+
+function stopRecording(early) {
+  if (!live || !live.rec || live.stopping) return;
+  live.stopping = true;
+  live.early = !!early;
+  document.body.classList.remove('dim');
+  try {
+    if (live.rec.state !== 'inactive') live.rec.stop();
+    else finishLive();
+  } catch (err) {
+    finishLive();
+  }
+}
+
+function stopTracks(stream) {
+  if (!stream || !stream.getTracks) return;
+  var tracks = stream.getTracks();
+  var i;
+  for (i = 0; i < tracks.length; i++) { try { tracks[i].stop(); } catch (err) {} }
+}
+
+function releaseWake(record) {
+  if (!record || !record.wake) return;
+  try { record.wake.release(); } catch (err) {}
+  record.wake = null;
+}
+
+function post(body) {
+  return fetch(EXEC, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    credentials: 'omit',
+    cache: 'no-store',
+    body: JSON.stringify(body)
+  }).then(function (res) { return res.json(); });
+}
+
+function pump(record) {
+  if (!record || record.busy || !record.session) return;
+  if (navigator.onLine === false) return;
+  if (record.queue.length) {
+    var job = record.queue[0];
+    record.busy = true;
+    post({ action: 'journalChunk', session: record.session, n: job.n, b64: job.b64 }).then(function (res) {
+      record.busy = false;
+      if (res && res.ok) {
+        record.queue.shift();
+        if (record === live) lastUp = Date.now();
+        persist(record);
+        pump(record);
+        return;
+      }
+      if (res && res.error === 'bad chunk' && res.next === job.n + 1) {
+        record.queue.shift();
+        persist(record);
+        pump(record);
+        return;
+      }
+      retry(record);
+    }).catch(function () {
+      record.busy = false;
+      retry(record);
+    });
+    return;
+  }
+  if (record.finish && !record.finish.sent) {
+    record.busy = true;
+    var body = {
+      action: 'journalFinish',
+      session: record.session,
+      seconds: record.finish.seconds,
+      stoppedEarly: !!record.finish.stoppedEarly,
+      tag: record.finish.tag,
+      private: !!record.finish.privateOn
+    };
+    if (record.finish.tail) body.b64 = record.finish.tail;
+    post(body).then(function (res) {
+      record.busy = false;
+      if (res && res.ok) {
+        record.finish.sent = true;
+        clearSession(record.session);
+        if (record === live) {
+          var info = { length: record.finish.length, early: record.finish.stoppedEarly };
+          live = null;
+          show('saved', info);
+        }
+        return;
+      }
+      retry(record);
+    }).catch(function () {
+      record.busy = false;
+      retry(record);
+    });
+  }
+}
+
+function retry(record) {
+  setTimeout(function () { pump(record); }, 1500);
+}
+
+function uintToB64(bytes) {
+  var bin = '';
+  var step = 0x4000;
+  var i;
+  for (i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + step, bytes.length)));
+  }
+  return btoa(bin);
+}
+
+function b64ToUint(text) {
+  var bin = atob(text || '');
+  var out = new Uint8Array(bin.length);
+  var i;
+  for (i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function idb() {
+  return new Promise(function (resolve, reject) {
+    if (!window.indexedDB) { reject(new Error('no idb')); return; }
+    var req = indexedDB.open('danos-journal', 1);
+    req.onupgradeneeded = function () {
+      if (!req.result.objectStoreNames.contains('bits')) req.result.createObjectStore('bits');
+    };
+    req.onsuccess = function () { resolve(req.result); };
+    req.onerror = function () { reject(req.error); };
+  });
+}
+
+function idbOp(mode, run) {
+  return idb().then(function (db) {
+    return new Promise(function (resolve, reject) {
+      var tx = db.transaction('bits', mode);
+      var store = tx.objectStore('bits');
+      var req = run(store);
+      tx.oncomplete = function () { resolve(req ? req.result : null); };
+      tx.onerror = function () { reject(tx.error); };
+    });
+  }).catch(function () { return null; });
+}
+
+function keepSlice(record, blob) {
+  record.seq += 1;
+  idbOp('readwrite', function (store) { store.put(blob, 'slice:' + record.session + ':' + record.seq); });
+}
+
+function persist(record) {
+  idbOp('readwrite', function (store) {
+    store.put({
+      session: record.session,
+      entry: record.entry,
+      mime: record.mime,
+      next: record.next,
+      queue: record.queue,
+      hold: uintToB64(record.hold),
+      finish: record.finish
+    }, 'job:' + record.session);
+  });
+}
+
+function clearSession(session) {
+  idbOp('readwrite', function (store) {
+    var req = store.openCursor();
+    req.onsuccess = function () {
+      var cursor = req.result;
+      if (!cursor) return;
+      var key = String(cursor.key);
+      if (key.indexOf(session) >= 0) cursor.delete();
+      cursor.continue();
+    };
+  });
+}
+
+function resume() {
+  idb().then(function (db) {
+    var tx = db.transaction('bits', 'readonly');
+    var req = tx.objectStore('bits').getAllKeys();
+    req.onsuccess = function () {
+      var keys = req.result || [];
+      var i;
+      for (i = 0; i < keys.length; i++) {
+        if (String(keys[i]).indexOf('job:') !== 0) continue;
+        loadJob(keys[i]);
+      }
+    };
+  }).catch(function () {});
+}
+
+function loadJob(key) {
+  idb().then(function (db) {
+    var tx = db.transaction('bits', 'readonly');
+    var req = tx.objectStore('bits').get(key);
+    req.onsuccess = function () {
+      var saved = req.result;
+      if (!saved || !saved.session) return;
+      if (live && live.session === saved.session) return;
+      var record = {
+        session: saved.session,
+        entry: saved.entry || '',
+        mime: saved.mime || 'audio/mp4',
+        hold: b64ToUint(saved.hold || ''),
+        next: saved.next || 1,
+        queue: saved.queue || [],
+        finish: saved.finish || null,
+        busy: false
+      };
+      uploads.push(record);
+      pump(record);
+    };
+  }).catch(function () {});
+}
+
+document.getElementById('wake').addEventListener('click', function () {
+  document.body.classList.remove('dim');
+});
+document.addEventListener('visibilitychange', function () {
+  if (document.visibilityState === 'hidden') stopRecording(true);
+});
+function pumpAll() {
+  var i;
+  for (i = 0; i < uploads.length; i++) pump(uploads[i]);
+}
+window.addEventListener('online', pumpAll);
+setInterval(function () {
+  if (navigator.onLine === false) return;
+  pumpAll();
+}, 1000);
+setInterval(function () {
+  var elapsed = document.getElementById('elapsed');
+  if (elapsed && live && live.started && screen === 'recording') elapsed.textContent = clock((Date.now() - live.started) / 1000);
+  var sync = document.getElementById('sync');
+  if (sync && screen === 'recording') {
+    sync.textContent = '';
+    sync.appendChild(el('b'));
+    sync.appendChild(document.createTextNode(syncLine()));
+  }
+}, 500);
+
+if (!EXEC) show('setup');
+else if (!ticket) show('expired');
+else { resume(); show('record'); }
+</script>
+</body>
+</html>
