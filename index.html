@@ -50,6 +50,12 @@ button,a{font:inherit;color:inherit}
 .plain .name{margin-top:8px;font:700 22px/28px "Segoe UI",system-ui,sans-serif;color:var(--red)}
 .foot{margin-top:auto;display:flex;justify-content:center;padding-top:16px}
 .wake{display:none}
+.diag{margin-top:18px;text-align:left}
+.diag .big{font:700 30px/34px "Segoe UI",system-ui,sans-serif;color:var(--red);word-break:break-word}
+.diag .good{color:#3d6b3c}
+.diag .msg{margin-top:10px;font:600 18px/25px "Segoe UI",system-ui,sans-serif;color:var(--ink);word-break:break-word}
+.diag .rep{margin-top:14px;font:700 15px/20px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;color:var(--faint)}
+.diag pre{margin-top:12px;white-space:pre-wrap;word-break:break-word;font:500 12px/16px ui-monospace,Menlo,monospace;color:var(--soft)}
 body.dim{background:#000}
 body.dim .page{visibility:hidden}
 body.dim .wake{display:block;position:fixed;inset:0;border:0;background:#000;color:#111;cursor:pointer}
@@ -186,6 +192,7 @@ function show(mode, extra) {
   page.textContent = '';
   if (mode === 'setup') return staticScreen(page, 'Not configured', 'This recorder has no exec URL yet. Put it in config.js, then reload.');
   if (mode === 'expired') return staticScreen(page, 'Expired', 'Open Journal from Dan OS again.');
+  if (mode === 'diag') return diagScreen(page, extra);
   if (mode === 'mic') return micScreen(page, extra);
   if (mode === 'saved') return savedScreen(page, extra);
   if (mode === 'saving') return savingScreen(page);
@@ -196,6 +203,9 @@ function staticScreen(page, title, copy) {
   page.appendChild(header(title, chicagoStamp()));
   page.appendChild(el('p', 'note plain', copy));
   if (title === 'Expired') {
+    var tm = el('div', 'ctl');
+    tm.appendChild(testMicButton());
+    page.appendChild(tm);
     var foot = el('div', 'foot');
     foot.appendChild(backButton());
     page.appendChild(foot);
@@ -242,6 +252,9 @@ function recordScreen(page, recording) {
     stage.appendChild(go);
     stage.appendChild(el('div', 'elapsed idle', '0:00'));
     stage.appendChild(el('div', 'nolimit', 'no time limit. take your time.'));
+    var tmr = el('div', 'ctl');
+    tmr.appendChild(testMicButton());
+    stage.appendChild(tmr);
   } else {
     var ring = el('div', 'ring');
     ring.appendChild(el('i'));
@@ -302,7 +315,7 @@ function startRecording() {
   if (live || !EXEC) return;
   if (!ticket) { show('expired'); return; }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    show('mic', { name: 'NotSupportedError' });
+    reportError({ name: 'NotSupportedError', message: 'navigator.mediaDevices.getUserMedia is missing' }, 'getUserMedia');
     return;
   }
   var ask = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } };
@@ -310,7 +323,7 @@ function startRecording() {
     var mime = pickMime();
     if (!mime) {
       stopTracks(stream);
-      show('mic', { name: 'NotSupportedError' });
+      reportError({ name: 'NotSupportedError', message: 'No supported MediaRecorder audio type' }, 'MediaRecorder');
       return null;
     }
     post({ action: 'journalStart', ticket: ticket, mime: mime }).then(function (res) {
@@ -326,7 +339,7 @@ function startRecording() {
       noteStart();
     });
   }).catch(function (err) {
-    show('mic', err || { name: 'Error' });
+    reportError(err || { name: 'Error' }, 'getUserMedia');
   });
 }
 
@@ -346,7 +359,18 @@ function pickMime() {
 }
 
 function begin(stream, mime, res) {
-  var rec = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 32000 });
+  var rec;
+  try {
+    rec = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 32000 });
+  } catch (err0) {
+    stopTracks(stream);
+    reportError(err0 || { name: 'Error' }, 'MediaRecorder');
+    return;
+  }
+  rec.onerror = function (ev) {
+    var e = ev && ev.error ? ev.error : { name: 'MediaRecorderError', message: 'recorder error event' };
+    reportError(e, 'MediaRecorder.onerror');
+  };
   live = {
     session: res.session,
     entry: res.entry || '',
@@ -464,6 +488,111 @@ function releaseWake(record) {
   if (!record || !record.wake) return;
   try { record.wake.release(); } catch (err) {}
   record.wake = null;
+}
+
+function testMicButton() {
+  var btn = el('button', 'btn quiet', 'Test mic');
+  btn.type = 'button';
+  btn.addEventListener('click', testMic);
+  return btn;
+}
+
+function testMic() {
+  if (live) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    reportError({ name: 'NotSupportedError', message: 'navigator.mediaDevices.getUserMedia is missing' }, 'testMic');
+    return;
+  }
+  navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+    var tracks = stream.getAudioTracks ? stream.getAudioTracks().length : 0;
+    stopTracks(stream);
+    var ok = { name: 'Mic allowed', message: 'Audio tracks: ' + tracks + '. Nothing was recorded or saved.', ok: true };
+    reportResult(ok, 'testMic');
+  }).catch(function (err) {
+    reportError(err || { name: 'Error' }, 'testMic');
+  });
+}
+
+function permState() {
+  try {
+    if (!navigator.permissions || !navigator.permissions.query) return Promise.resolve('n/a');
+    return navigator.permissions.query({ name: 'microphone' }).then(function (r) { return r.state; }, function (e) { return 'err:' + (e && e.name); });
+  } catch (err) { return Promise.resolve('err:' + (err && err.name)); }
+}
+
+function storageState() {
+  try { localStorage.setItem('danos.probe', '1'); localStorage.removeItem('danos.probe'); return 'ok'; } catch (err) { return 'blocked:' + (err && err.name); }
+}
+
+function policyMic() {
+  try {
+    var p = document.permissionsPolicy || document.featurePolicy;
+    if (p && p.allowsFeature) return p.allowsFeature('microphone') ? 'allowed' : 'blocked';
+  } catch (err) {}
+  return 'n/a';
+}
+
+function collect(err, where) {
+  return permState().then(function (perm) {
+    var types = {};
+    try { types.mp4 = !!(window.MediaRecorder && MediaRecorder.isTypeSupported('audio/mp4')); types.webm = !!(window.MediaRecorder && MediaRecorder.isTypeSupported('audio/webm;codecs=opus')); } catch (e) {}
+    var framed = false;
+    try { framed = window.top !== window.self; } catch (e) { framed = true; }
+    var stamp = '';
+    try { stamp = new Date().toISOString(); } catch (e) {}
+    return {
+      where: where || '',
+      name: String(err && err.name || 'Error').slice(0, 80),
+      message: String(err && err.message || '').slice(0, 240),
+      ua: String(navigator.userAgent || '').slice(0, 240),
+      secure: String(window.isSecureContext),
+      opener: String(!!window.opener),
+      framed: String(framed),
+      origin: String(window.origin),
+      storage: storageState(),
+      micPerm: String(perm),
+      micPolicy: policyMic(),
+      hasTicket: String(!!ticket),
+      mp4: String(types.mp4),
+      webm: String(types.webm),
+      ts: stamp
+    };
+  });
+}
+
+function reportError(err, where) { return reportResult(err, where); }
+
+function reportResult(err, where) {
+  var good = !!(err && err.ok);
+  return collect(err, where).then(function (info) {
+    info.result = good ? 'ok' : 'fail';
+    show('diag', { good: good, info: info, status: 'Sending report…' });
+    var body = { action: 'journalDiag', ticket: ticket || '' };
+    var k;
+    for (k in info) body[k] = info[k];
+    return post(body).then(function (res) {
+      show('diag', { good: good, info: info, status: res && res.ok ? 'Report saved. Dan\u2019s helper can see it.' : 'Report not saved (the save endpoint has not been updated yet). Screenshot this screen.' });
+    }).catch(function () {
+      show('diag', { good: good, info: info, status: 'Report not sent (offline or blocked). Screenshot this screen.' });
+    });
+  });
+}
+
+function diagScreen(page, extra) {
+  var info = extra.info;
+  page.appendChild(header(extra.good ? 'Mic test' : 'Mic problem', chicagoStamp()));
+  var box = el('div', 'diag');
+  box.appendChild(el('div', 'big' + (extra.good ? ' good' : ''), info.name));
+  if (info.message) box.appendChild(el('div', 'msg', info.message));
+  box.appendChild(el('div', 'rep', extra.status));
+  var lines = ['where: ' + info.where, 'secure: ' + info.secure, 'framed: ' + info.framed + '  opener: ' + info.opener,
+    'storage: ' + info.storage + '  origin: ' + info.origin, 'mic permission: ' + info.micPerm + '  policy: ' + info.micPolicy,
+    'ticket: ' + info.hasTicket + '  mp4: ' + info.mp4 + '  webm: ' + info.webm, info.ua];
+  box.appendChild(el('pre', '', lines.join('\n')));
+  page.appendChild(box);
+  var ctl = el('div', 'ctl');
+  ctl.appendChild(testMicButton());
+  page.appendChild(ctl);
 }
 
 function post(body) {
