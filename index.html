@@ -330,7 +330,11 @@ function startRecording() {
       if (!res || !res.ok || !res.session) {
         stopTracks(stream);
         if (res && res.error === 'unauthorized') show('expired');
-        else noteStart();
+        else if (res && res.error) {
+          var why = String(res.error).slice(0, 40) + (res.detail ? ' \u2014 ' + String(res.detail).slice(0, 120) : '');
+          noteStart('Could not start: ' + why);
+          reportQuiet({ name: 'start:' + String(res.error).slice(0, 40), message: String(res.detail || '') }, 'journalStart');
+        } else noteStart();
         return;
       }
       begin(stream, mime, res);
@@ -343,9 +347,20 @@ function startRecording() {
   });
 }
 
-function noteStart() {
+function noteStart(text) {
   show('record');
-  document.getElementById('page').appendChild(el('p', 'note', 'Could not start. Open Journal from Dan OS again.'));
+  document.getElementById('page').appendChild(el('p', 'note', text || 'Could not start. Open Journal from Dan OS again.'));
+}
+
+// Send a diagnostic report without changing the screen, so Record stays usable for a retry.
+function reportQuiet(err, where) {
+  return collect(err, where).then(function (info) {
+    info.result = 'fail';
+    var body = { action: 'journalDiag', ticket: '' };
+    var k;
+    for (k in info) body[k] = info[k];
+    return post(body);
+  }).catch(function () {});
 }
 
 function pickMime() {
