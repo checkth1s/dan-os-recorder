@@ -52,6 +52,7 @@ button,a{font:inherit;color:inherit}
 .plain{margin-top:18px}
 .plain .name{margin-top:8px;font:700 22px/28px "Segoe UI",system-ui,sans-serif;color:var(--red)}
 .foot{margin-top:auto;display:flex;justify-content:center;padding-top:16px}
+.backbox{display:flex;flex-direction:column;align-items:center}
 .wake{display:none}
 .diag{margin-top:18px;text-align:left}
 .diag .big{font:700 30px/34px "Segoe UI",system-ui,sans-serif;color:var(--red);word-break:break-word}
@@ -411,6 +412,7 @@ var CHUNK = 1024 * 1024;
 var BLOCK = 256 * 1024;
 var TAGS = [['nightly', 'Nightly'], ['money', 'Money'], ['idea', 'Idea']];
 var PROMPTS = ['A win today', 'Energy and mood', 'Learned, or stuck on', "Tomorrow: if it's ___, then I'll ___"];
+var backFromHash = '';
 var ticket = readTicket();
 var picked = chicagoHour() >= 18 ? 'nightly' : '';
 var privateOn = false;
@@ -425,7 +427,21 @@ try { promptsOpen = localStorage.getItem('danos.journal.prompts') !== 'hide'; } 
 function readTicket() {
   var hash = String(location.hash || '');
   var value = '';
-  if (hash.indexOf('#t=') === 0) value = decodeURIComponent(hash.slice(3).split('&')[0]);
+  if (hash.indexOf('#t=') === 0) {
+    var rest = hash.slice(3);
+    var amp = rest.indexOf('&');
+    var rawTicket = amp === -1 ? rest : rest.slice(0, amp);
+    try { value = decodeURIComponent(rawTicket); } catch (errT) { value = rawTicket; }
+    if (amp !== -1) {
+      var parts = rest.slice(amp + 1).split('&');
+      var i;
+      for (i = 0; i < parts.length; i++) {
+        if (parts[i].indexOf('back=') === 0) {
+          try { backFromHash = decodeURIComponent(parts[i].slice(5)); } catch (errB) { backFromHash = ''; }
+        }
+      }
+    }
+  }
   try { history.replaceState(null, '', location.pathname + location.search); } catch (err) {}
   return value;
 }
@@ -515,14 +531,59 @@ function promptCard() {
   return box;
 }
 
+function safePhoneUrl(url) {
+  var raw = String(url || '').trim();
+  if (!raw || raw.indexOf('https://') !== 0 || /\s/.test(raw) || raw.length > 300) return '';
+  try {
+    var u = new URL(raw);
+    if (u.username || u.password) return '';
+    if (u.hostname !== 'script.google.com') return '';
+    if (!/^\/macros\/s\/[^/]+\/exec\/?$/.test(u.pathname)) return '';
+    u.hash = '';
+    u.searchParams.set('view', 'phone');
+    return u.toString();
+  } catch (err) {
+    return '';
+  }
+}
+
+function resolveBackUrl() {
+  var dest = safePhoneUrl(BACK) || safePhoneUrl(backFromHash) || safePhoneUrl(document.referrer);
+  return dest || '';
+}
+
+function goBackToDanOs(event) {
+  var dest = resolveBackUrl();
+  try { window.close(); } catch (err) {}
+  // If this control is a real link, let the default navigation run so iPhone
+  // Safari keeps the user gesture. A successful close unloads this tab first.
+  if (dest && event && event.currentTarget && event.currentTarget.tagName === 'A') return;
+  if (event && event.preventDefault) event.preventDefault();
+  setTimeout(function () {
+    if (dest) location.href = dest;
+    else try { history.back(); } catch (err2) {}
+  }, 300);
+}
+
 function backButton() {
-  var btn = el('button', 'btn quiet', 'Back to Dan OS');
-  btn.type = 'button';
-  btn.addEventListener('click', function () {
-    if (BACK.indexOf('https://') === 0) location.href = BACK;
-    else history.back();
-  });
-  return btn;
+  var dest = resolveBackUrl();
+  var box = el('div', 'backbox');
+  var btn;
+  if (dest) {
+    btn = el('a', 'btn quiet', 'Back to Dan OS');
+    btn.setAttribute('href', dest);
+    btn.setAttribute('rel', 'noopener');
+  } else {
+    btn = el('button', 'btn quiet', 'Back to Dan OS');
+    btn.type = 'button';
+    box.appendChild(btn);
+    box.appendChild(el('p', 'note', 'If this stays open, close the tab to return to Dan OS.'));
+    btn.addEventListener('click', goBackToDanOs);
+    return box;
+  }
+  btn.addEventListener('click', goBackToDanOs);
+  box.appendChild(btn);
+  return box;
 }
 
 function show(mode, extra) {
