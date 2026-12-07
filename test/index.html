@@ -1,0 +1,1178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f4efe3">
+<link rel="icon" href="data:,">
+<title>Journal</title>
+<style>
+:root{color-scheme:only light}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#f4efe3}
+body{--bg:#f4efe3;--ink:#1e1c19;--soft:#675f53;--faint:#8c8272;--line:#d9d0bc;--red:#b6372a;--wash:rgba(182,55,42,.09);color:var(--ink);font:500 17px/24px "Segoe UI",system-ui,sans-serif}
+button,a{font:inherit;color:inherit}
+.page{width:100%;max-width:430px;min-height:100%;margin:0 auto;padding:22px 24px 28px;display:flex;flex-direction:column}
+.hero{display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:6px}
+.hero h1{font:700 34px/34px "Segoe UI",system-ui,sans-serif;letter-spacing:-.04em}
+.hero .sub,.lab,.nolimit,.sync{font:700 15px/20px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;color:var(--faint)}
+.hero .sub{font-size:18px;line-height:24px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px}
+.chip{border:2px solid var(--line);border-radius:999px;padding:5px 14px;background:transparent;font:700 15px/20px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;color:var(--soft);cursor:pointer}
+.chip.on{border-color:var(--red);background:var(--wash);color:var(--red)}
+.stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:12px 0}
+.record{width:196px;height:196px;border:0;border-radius:50%;background:var(--red);color:var(--bg);font:700 28px/32px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;cursor:pointer}
+.record:disabled{opacity:.55}
+.ring{position:relative;width:196px;height:196px;display:flex;align-items:center;justify-content:center}
+.ring i{position:absolute;border:2px solid var(--red);border-radius:50%}
+.ring i:nth-child(1){inset:0;opacity:.25}
+.ring i:nth-child(2){inset:18px;opacity:.5}
+.ring i:nth-child(3){inset:36px;opacity:1;background:var(--wash)}
+.dot{width:22px;height:22px;border-radius:50%;background:var(--red);position:relative;z-index:1}
+.viz{position:relative;width:100%;height:clamp(170px,30vh,260px);border-radius:22px;overflow:hidden;background:radial-gradient(ellipse at 50% 60%,#2a1511 0%,#150e0c 55%,#0d0908 100%);box-shadow:inset 0 0 0 1px rgba(255,255,255,.05)}
+.viz canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+.elapsed{font:600 40px/44px "Segoe UI",system-ui,sans-serif;letter-spacing:-.04em;margin-top:18px;color:var(--faint);font-variant-numeric:tabular-nums}
+.elapsed.idle{margin-top:14px;font-size:22px;line-height:28px}
+.listen{margin-top:2px;font:700 18px/24px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;color:var(--red)}
+.nolimit{margin-top:6px}
+.prompts{border:2px solid var(--line);border-radius:12px;padding:10px 14px;margin-top:12px}
+.prompts .h{display:flex;justify-content:space-between;margin-bottom:2px}
+.prompts .h button{border:0;background:transparent;padding:0;cursor:pointer}
+.row{display:flex;gap:10px;align-items:baseline;padding:3px 0}
+.row .n{width:16px;font:700 18px/22px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;color:var(--red)}
+.row .t{font:500 15px/20px "Segoe UI",system-ui,sans-serif;color:var(--soft);text-align:left}
+.ctl{display:flex;gap:10px;justify-content:center;margin-top:14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 16px;border:2px solid var(--red);border-radius:999px;background:transparent;color:var(--red);font:700 15px/22px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;cursor:pointer;text-decoration:none}
+.btn.solid{background:var(--red);color:#f4efe3;border-color:var(--red)}
+.btn.quiet{border-color:var(--line);color:var(--soft)}
+.sync{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:12px}
+.sync b{width:8px;height:8px;border-radius:50%;background:#4b7a4a}
+.note{margin-top:8px;text-align:center;color:var(--soft);font:500 15px/21px "Segoe UI",system-ui,sans-serif}
+.plain{margin-top:18px}
+.plain .name{margin-top:8px;font:700 22px/28px "Segoe UI",system-ui,sans-serif;color:var(--red)}
+.foot{margin-top:auto;display:flex;justify-content:center;padding-top:16px}
+.wake{display:none}
+.diag{margin-top:18px;text-align:left}
+.diag .big{font:700 30px/34px "Segoe UI",system-ui,sans-serif;color:var(--red);word-break:break-word}
+.diag .good{color:#3d6b3c}
+.diag .msg{margin-top:10px;font:600 18px/25px "Segoe UI",system-ui,sans-serif;color:var(--ink);word-break:break-word}
+.diag .rep{margin-top:14px;font:700 15px/20px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;color:var(--faint)}
+.diag pre{margin-top:12px;white-space:pre-wrap;word-break:break-word;font:500 12px/16px ui-monospace,Menlo,monospace;color:var(--soft)}
+body.dim{background:#000}
+body.dim .page{visibility:hidden}
+body.dim .wake{display:block;position:fixed;inset:0;border:0;background:#000;color:#111;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="page" id="page"></div>
+<button type="button" class="wake" id="wake">lit</button>
+<script src="../config.js"></script>
+<script id="viz">
+/* Journal visualizer: smoke and embers.
+   Listen-only. It reads the mic stream through an AnalyserNode (fftSize 256) that is NEVER connected to the
+   speakers, and it never touches MediaRecorder, upload, tickets, chips or saving. Any failure falls back to the
+   old ring and recording carries on. */
+var Viz = (function () {
+  var N = 150;              // ember particles
+  var WISPS = 5, PUFFS = 18; // smoke curls: 5 wisps, each a ribbon of 18 soft puffs
+  var FRAME_MS = 1000 / 30; // 30 fps cap
+  var HEAT = ['255,252,225', '255,222,140', '255,168,64', '240,98,36', '196,56,30', '118,30,24'];
+  var S = {
+    ctx: null, src: null, an: null, td: null, fd: null,
+    ready: false, failed: false, forceReduced: null,
+    panel: null, cv: null, g: null, w: 0, h: 0, dpr: 1, fitIn: 0,
+    raf: 0, timer: 0, last: 0, time: 0, resumeIn: 0,
+    level: 0, raw: 0, low: 0, high: 0, burst: 0, budget: 0,
+    paused: false, reduced: false, listening: false
+  };
+  var spr = null;
+  var px = new Float32Array(N), py = new Float32Array(N), vx = new Float32Array(N), vy = new Float32Array(N);
+  var age = new Float32Array(N), life = new Float32Array(N), size = new Float32Array(N), seed = new Float32Array(N);
+  var wispX = new Float32Array(WISPS), wispPh = new Float32Array(WISPS), wispSp = new Float32Array(WISPS);
+  var i0;
+  for (i0 = 0; i0 < N; i0++) { age[i0] = 1; life[i0] = 1; }          // all start dead
+  for (i0 = 0; i0 < WISPS; i0++) {                                    // fixed look for each wisp
+    wispX[i0] = (i0 + 0.5) / WISPS;
+    wispPh[i0] = i0 * 1.9 + 0.7;
+    wispSp[i0] = 0.05 + (i0 % 3) * 0.02;
+  }
+
+  function noop() {}
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function mk(w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+  // Pre-render every sprite once, so the frame loop only calls drawImage (no gradients, no strings, no allocations).
+  function build() {
+    if (spr) return;
+    var out = { ember: [], smoke: [], glow: null };
+    var k, c, g, r;
+    for (k = 0; k < HEAT.length; k++) {
+      c = mk(32, 32); g = c.getContext('2d');
+      r = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+      r.addColorStop(0, 'rgba(255,255,240,1)');
+      r.addColorStop(0.18, 'rgba(' + HEAT[k] + ',1)');
+      r.addColorStop(0.5, 'rgba(' + HEAT[k] + ',0.35)');
+      r.addColorStop(1, 'rgba(' + HEAT[k] + ',0)');
+      g.fillStyle = r; g.fillRect(0, 0, 32, 32);
+      out.ember.push(c);
+    }
+    c = mk(128, 128); g = c.getContext('2d');
+    r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    r.addColorStop(0, 'rgba(230,70,44,0.95)');
+    r.addColorStop(0.35, 'rgba(182,55,42,0.45)');
+    r.addColorStop(1, 'rgba(182,55,42,0)');
+    g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+    out.glow = c;
+    // 3 irregular smoke blobs: a few overlapping soft circles, fixed layout (no randomness needed)
+    var layouts = [
+      [[64, 64, 52], [44, 74, 34], [84, 52, 30], [70, 86, 26]],
+      [[60, 60, 50], [86, 70, 32], [38, 50, 30], [56, 90, 24]],
+      [[66, 62, 54], [42, 60, 30], [78, 84, 30], [88, 46, 24]]
+    ];
+    var j, L;
+    for (k = 0; k < layouts.length; k++) {
+      c = mk(128, 128); g = c.getContext('2d');
+      L = layouts[k];
+      for (j = 0; j < L.length; j++) {
+        r = g.createRadialGradient(L[j][0], L[j][1], 0, L[j][0], L[j][1], L[j][2]);
+        r.addColorStop(0, 'rgba(240,232,222,0.9)');
+        r.addColorStop(0.5, 'rgba(215,205,195,0.35)');
+        r.addColorStop(1, 'rgba(200,190,180,0)');
+        g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+      }
+      out.smoke.push(c);
+    }
+    spr = out;
+  }
+
+  function dimmed() { return !!(document.body && document.body.classList.contains('dim')); }
+
+  function reducedMotion() {
+    if (S.forceReduced !== null) return !!S.forceReduced;
+    try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; }
+  }
+
+  // ---- audio plumbing -------------------------------------------------------------------------------------
+  // Called inside the Record tap (iOS only allows an AudioContext to start from a tap).
+  function prime() {
+    try {
+      S.failed = false;
+      S.level = 0; S.raw = 0; S.low = 0; S.high = 0; S.burst = 0; S.budget = 0;
+      for (var q = 0; q < N; q++) age[q] = life[q];
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!S.ctx) S.ctx = new AC();
+      nudge();
+    } catch (e) { S.ctx = null; }
+  }
+
+  function nudge() {
+    try {
+      if (S.ctx && S.ctx.state !== 'running' && S.ctx.resume) {
+        var p = S.ctx.resume();
+        if (p && p.catch) p.catch(noop);
+      }
+    } catch (e) {}
+  }
+
+  // Attach to the existing mic stream. The analyser is a dead end: nothing is connected to ctx.destination.
+  function attach(stream) {
+    try {
+      if (!S.ctx || !stream) return false;
+      nudge();
+      var src = S.ctx.createMediaStreamSource(stream);
+      var an = S.ctx.createAnalyser();
+      an.fftSize = 256;
+      an.smoothingTimeConstant = 0.5;
+      src.connect(an);
+      S.src = src;
+      useAnalyser(an);
+      document.addEventListener('pointerdown', nudge, true);
+      document.addEventListener('touchend', nudge, true);
+      return true;
+    } catch (e) {
+      release();
+      return false;
+    }
+  }
+
+  // Also used by demo.html, which passes a fake analyser (no mic needed).
+  function useAnalyser(an) {
+    S.an = an;
+    S.td = new Uint8Array(an.fftSize);
+    S.fd = new Uint8Array(an.frequencyBinCount);
+    S.ready = true;
+    S.failed = false;
+  }
+
+  function release() {
+    stopLoop();
+    var c = S.ctx;
+    try { document.removeEventListener('pointerdown', nudge, true); document.removeEventListener('touchend', nudge, true); } catch (e) {}
+    try { if (S.src) S.src.disconnect(); } catch (e) {}
+    try { if (S.an && S.an.disconnect) S.an.disconnect(); } catch (e) {}
+    S.ctx = null; S.src = null; S.an = null; S.td = null; S.fd = null;
+    S.ready = false; S.cv = null; S.g = null; S.panel = null; S.w = 0; S.h = 0;
+    try { if (c && c.close) { var p = c.close(); if (p && p.catch) p.catch(noop); } } catch (e) {}
+  }
+
+  // ---- panel ----------------------------------------------------------------------------------------------
+  // Returns a dark rounded panel with a canvas, or null (caller then shows the old ring).
+  function panel(paused) {
+    try {
+      if (!S.ready || S.failed) return null;
+      build();
+      var box = document.createElement('div');
+      box.className = 'viz';
+      var cv = document.createElement('canvas');
+      cv.setAttribute('aria-hidden', 'true');
+      box.appendChild(cv);
+      var g = cv.getContext('2d');
+      if (!g) return null;
+      S.panel = box; S.cv = cv; S.g = g; S.w = 0; S.h = 0; S.fitIn = 0;
+      S.paused = !!paused;
+      S.reduced = reducedMotion();
+      startLoop();
+      return box;
+    } catch (e) {
+      fail(e);
+      return null;
+    }
+  }
+
+  function fit() {
+    var cv = S.cv;
+    if (!cv) return;
+    var w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+    S.g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    S.w = w; S.h = h; S.dpr = dpr;
+  }
+
+  function fail(err) {
+    S.failed = true;
+    var p = S.panel;
+    stopLoop();
+    try {
+      if (p && p.parentNode && typeof makeRing === 'function') p.parentNode.replaceChild(makeRing(), p);
+    } catch (e) {}
+    // close the audio context, but leave the mic stream and the recorder alone
+    release();
+    try { if (window.console && console.warn) console.warn('visualizer off:', err && err.name); } catch (e) {}
+  }
+
+  // ---- loop -----------------------------------------------------------------------------------------------
+  function stopLoop() {
+    if (S.raf) { try { cancelAnimationFrame(S.raf); } catch (e) {} S.raf = 0; }
+    if (S.timer) { clearTimeout(S.timer); S.timer = 0; }
+  }
+
+  function startLoop() {
+    stopLoop();
+    S.last = 0;
+    S.raf = requestAnimationFrame(loop);
+  }
+
+  // Hidden page or Dim: stop drawing completely, only check back now and then.
+  function sleepCheck() {
+    S.timer = 0;
+    if (!S.cv) return;
+    if (document.hidden || dimmed()) { S.timer = setTimeout(sleepCheck, 400); return; }
+    startLoop();
+  }
+
+  function loop(ts) {
+    S.raf = 0;
+    if (!S.cv) return;
+    if (document.hidden || dimmed()) { S.timer = setTimeout(sleepCheck, 400); return; }
+    S.raf = requestAnimationFrame(loop);
+    var gap = S.reduced ? 66 : FRAME_MS;
+    if (S.last && ts - S.last < gap - 2) return;
+    var dt = S.last ? Math.min(0.1, (ts - S.last) / 1000) : 1 / 30;
+    S.last = ts;
+    try { step(dt); } catch (e) { fail(e); }
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && S.cv && !S.raf && !S.timer) { try { startLoop(); } catch (e) {} }
+  });
+
+  function readAudio(dt) {
+    var an = S.an, td = S.td, fd = S.fd, i, sum = 0, v;
+    an.getByteTimeDomainData(td);
+    for (i = 0; i < td.length; i++) { v = (td[i] - 128) / 128; sum += v * v; }
+    var rms = Math.sqrt(sum / td.length);
+    an.getByteFrequencyData(fd);
+    var lo = 0, hi = 0;
+    for (i = 1; i < 5; i++) lo += fd[i];
+    for (i = 25; i < 70; i++) hi += fd[i];
+    var raw = clamp(Math.pow(clamp(rms * 5, 0, 1), 0.7), 0, 1);
+    if (raw - S.raw > 0.22) S.burst = 1;                 // sudden onset: extra burst of embers
+    S.raw = raw;
+    S.level += (raw - S.level) * (raw > S.level ? 0.55 : 0.14);
+    S.low += (lo / 4 / 255 - S.low) * 0.3;
+    S.high += (hi / 45 / 255 - S.high) * 0.3;
+  }
+
+  function step(dt) {
+    if (S.fitIn-- <= 0) { fit(); S.fitIn = 30; }
+    if (!S.w) return;
+    S.time += dt;
+    var t = S.time;
+    if (S.ctx && S.ctx.state !== 'running' && (S.resumeIn -= dt) <= 0) { S.resumeIn = 2; nudge(); }
+    var lvl;
+    if (S.paused) {                                      // calm idle breath, ignores the mic
+      lvl = 0.07 + 0.03 * Math.sin(t * 1.3);
+      S.level += (lvl - S.level) * 0.1;
+      lvl = S.level;
+    } else {
+      readAudio(dt);
+      lvl = S.level;
+    }
+    S.burst = Math.max(0, S.burst - dt * 2.5);
+
+    var g = S.g, w = S.w, h = S.h, cx = w * 0.5, cy = h * 0.56;
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.clearRect(0, 0, w, h);
+
+    // red glow in the middle, grows with loudness
+    var gr = Math.min(w, h) * (S.reduced ? 0.22 + 0.5 * lvl : 0.26 + 0.42 * lvl + 0.18 * S.low);
+    g.globalAlpha = S.reduced ? 0.25 + 0.55 * lvl : 0.16 + 0.55 * lvl;
+    g.drawImage(spr.glow, cx - gr, cy - gr, gr * 2, gr * 2);
+    if (S.reduced) { g.globalAlpha = 1; return; }
+
+    // smoke curls rising and swaying; thicker and brighter with loudness
+    var i, j, u, x, y, sz, a, base = 0.08 + lvl * 0.22;
+    for (i = 0; i < WISPS; i++) {
+      for (j = 0; j < PUFFS; j++) {
+        u = (j / PUFFS + t * wispSp[i]) % 1;
+        y = h * (1.08 - 1.16 * u);
+        x = w * wispX[i] + Math.sin(u * 6.3 + wispPh[i] + t * 0.5) * w * (0.07 + 0.11 * lvl) + Math.sin(u * 13 + wispPh[i] * 2 + t * 0.9) * w * (0.02 + 0.03 * lvl);
+        sz = (24 + u * 40) * (0.85 + lvl * 0.5);
+        a = Math.sin(3.14159 * u) * base;
+        g.globalAlpha = a;
+        g.drawImage(spr.smoke[(i + j) % 3], x - sz * 0.5, y - sz * 0.5, sz, sz);
+      }
+    }
+
+    // embers
+    g.globalCompositeOperation = 'lighter';
+    var drag = Math.exp(-1.15 * dt), rise = 26 + lvl * 40;
+    S.budget = Math.min(30, S.budget + (9 + lvl * 190 + S.burst * 260 + S.high * 40) * dt);
+    var k, hi, s, sp, ang, r, m = Math.min(w, h);
+    for (i = 0; i < N; i++) {
+      if (age[i] >= life[i]) {
+        if (S.budget < 1) continue;
+        S.budget -= 1;
+        ang = Math.random() * 6.2832;
+        r = Math.random() * m * 0.12;
+        px[i] = cx + Math.cos(ang) * r;
+        py[i] = cy + Math.sin(ang) * r;
+        sp = 30 + Math.random() * 70 + lvl * Math.random() * 420 + S.burst * Math.random() * 200;
+        vx[i] = Math.cos(ang) * sp;
+        vy[i] = Math.sin(ang) * sp - 18;
+        age[i] = 0;
+        life[i] = 0.8 + Math.random() * 1.6;
+        size[i] = 2.4 + Math.random() * 3.2 + lvl * 3.2;
+        seed[i] = Math.random() * 100;
+      }
+      age[i] += dt;
+      k = age[i] / life[i];
+      if (k >= 1) continue;
+      vx[i] *= drag; vy[i] = vy[i] * drag - rise * dt;
+      px[i] += (vx[i] + Math.sin(seed[i] + age[i] * 5) * 12) * dt;
+      py[i] += vy[i] * dt;
+      hi = (k * 6) | 0; if (hi > 5) hi = 5;
+      s = size[i] * (1.15 - 0.55 * k);
+      g.globalAlpha = (1 - k) * (0.65 + 0.35 * Math.sin(seed[i] * 7 + age[i] * 28));
+      g.drawImage(spr.ember[hi], px[i] - s, py[i] - s, s * 2, s * 2);
+    }
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  return {
+    prime: prime, attach: attach, release: release, panel: panel, useAnalyser: useAnalyser,
+    setReduced: function (v) { S.forceReduced = v; if (S.cv) S.reduced = reducedMotion(); },
+    setPaused: function (v) { S.paused = !!v; },
+    state: function () { return { ready: S.ready, failed: S.failed, running: !!S.cv, level: S.level, ctx: S.ctx ? S.ctx.state : 'none' }; }
+  };
+})();
+</script>
+<script>
+var EXEC = String(window.DANOS_EXEC || '').trim();
+var BACK = String(window.DANOS_BACK || '').trim();
+var CHUNK = 1024 * 1024;
+var BLOCK = 256 * 1024;
+var TAGS = [['nightly', 'Nightly'], ['money', 'Money'], ['idea', 'Idea']];
+var PROMPTS = ['A win today', 'Energy and mood', 'Learned, or stuck on', "Tomorrow: if it's ___, then I'll ___"];
+var ticket = readTicket();
+var picked = chicagoHour() >= 18 ? 'nightly' : '';
+var privateOn = false;
+var promptsOpen = true;
+var screen = '';
+var live = null;
+var uploads = [];
+var sliceChain = Promise.resolve();
+var lastUp = 0;
+try { promptsOpen = localStorage.getItem('danos.journal.prompts') !== 'hide'; } catch (err) {}
+
+function readTicket() {
+  var hash = String(location.hash || '');
+  var value = '';
+  if (hash.indexOf('#t=') === 0) value = decodeURIComponent(hash.slice(3).split('&')[0]);
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (err) {}
+  return value;
+}
+
+function el(tag, className, text) {
+  var node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function chicagoHour(date) {
+  try {
+    var fmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', hourCycle: 'h23' });
+    var parts = fmt.formatToParts(date || new Date());
+    var i, hour = 0;
+    for (i = 0; i < parts.length; i++) if (parts[i].type === 'hour') hour = Number(parts[i].value);
+    if (hour === 24) hour = 0;
+    return hour;
+  } catch (err) {
+    return (date || new Date()).getHours();
+  }
+}
+
+function chicagoStamp() {
+  try {
+    var fmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'short', day: 'numeric' });
+    return fmt.format(new Date()).replace(',', ' ·');
+  } catch (err) {
+    return '';
+  }
+}
+
+function clock(total) {
+  var s = Math.max(0, Math.floor(total));
+  var m = Math.floor(s / 60);
+  var r = s % 60;
+  return m + ':' + (r < 10 ? '0' : '') + r;
+}
+
+function header(title, sub) {
+  var hero = el('div', 'hero');
+  hero.appendChild(el('h1', '', title));
+  hero.appendChild(el('div', 'sub', sub || ''));
+  return hero;
+}
+
+function chipRow() {
+  var row = el('div', 'chips');
+  var i;
+  for (i = 0; i < TAGS.length; i++) {
+    (function (tag, label) {
+      var btn = el('button', 'chip' + (picked === tag ? ' on' : ''), label);
+      btn.type = 'button';
+      btn.addEventListener('click', function () { picked = tag; show(screen); });
+      row.appendChild(btn);
+    })(TAGS[i][0], TAGS[i][1]);
+  }
+  var priv = el('button', 'chip' + (privateOn ? ' on' : ''), 'Private');
+  priv.type = 'button';
+  priv.addEventListener('click', function () { privateOn = !privateOn; show(screen); });
+  row.appendChild(priv);
+  return row;
+}
+
+function promptCard() {
+  var box = el('div', 'prompts');
+  var head = el('div', 'h');
+  head.appendChild(el('span', 'lab', 'if you want a nudge'));
+  var toggle = el('button', 'lab', promptsOpen ? 'hide' : 'show');
+  toggle.type = 'button';
+  toggle.addEventListener('click', function () {
+    promptsOpen = !promptsOpen;
+    try { localStorage.setItem('danos.journal.prompts', promptsOpen ? 'show' : 'hide'); } catch (err) {}
+    show(screen);
+  });
+  head.appendChild(toggle);
+  box.appendChild(head);
+  if (!promptsOpen) return box;
+  var i;
+  for (i = 0; i < PROMPTS.length; i++) {
+    var line = el('div', 'row');
+    line.appendChild(el('span', 'n', String(i + 1)));
+    line.appendChild(el('span', 't', PROMPTS[i]));
+    box.appendChild(line);
+  }
+  return box;
+}
+
+function backButton() {
+  var btn = el('button', 'btn quiet', 'Back to Dan OS');
+  btn.type = 'button';
+  btn.addEventListener('click', function () {
+    if (BACK.indexOf('https://') === 0) location.href = BACK;
+    else history.back();
+  });
+  return btn;
+}
+
+function show(mode, extra) {
+  screen = mode;
+  var page = document.getElementById('page');
+  page.textContent = '';
+  if (mode === 'setup') return staticScreen(page, 'Not configured', 'This recorder has no exec URL yet. Put it in config.js, then reload.');
+  if (mode === 'expired') return staticScreen(page, 'Expired', 'Open Journal from Dan OS again.');
+  if (mode === 'diag') return diagScreen(page, extra);
+  if (mode === 'mic') return micScreen(page, extra);
+  if (mode === 'saved') return savedScreen(page, extra);
+  if (mode === 'saving') return savingScreen(page);
+  recordScreen(page, mode === 'recording');
+}
+
+function staticScreen(page, title, copy) {
+  page.appendChild(header(title, chicagoStamp()));
+  page.appendChild(el('p', 'note plain', copy));
+  if (title === 'Expired') {
+    var tm = el('div', 'ctl');
+    tm.appendChild(testMicButton());
+    page.appendChild(tm);
+    var foot = el('div', 'foot');
+    foot.appendChild(backButton());
+    page.appendChild(foot);
+  }
+}
+
+function micScreen(page, err) {
+  page.appendChild(header('Mic blocked', chicagoStamp()));
+  var box = el('div', 'plain');
+  box.appendChild(el('div', 'name', err && err.name ? String(err.name) : 'Error'));
+  box.appendChild(el('p', 'note', 'On iPhone, open Settings, then Apps, then Safari or Chrome, then Microphone, and turn the switch on. Each browser has its own switch.'));
+  page.appendChild(box);
+}
+
+function savedScreen(page, info) {
+  page.appendChild(header('Saved', chicagoStamp()));
+  var stage = el('div', 'stage');
+  stage.appendChild(el('div', 'elapsed', info && info.length ? info.length : ''));
+  if (info && info.early) stage.appendChild(el('p', 'note', 'Stopped early. The part you got is saved.'));
+  page.appendChild(stage);
+  var foot = el('div', 'foot');
+  foot.appendChild(backButton());
+  page.appendChild(foot);
+}
+
+function savingScreen(page) {
+  page.appendChild(header('Saving', chicagoStamp()));
+  var stage = el('div', 'stage');
+  stage.appendChild(el('p', 'note', navigator.onLine === false ? 'Saved on this phone. It will upload when you are back online.' : 'Saving to Drive.'));
+  page.appendChild(stage);
+  var foot = el('div', 'foot');
+  foot.appendChild(backButton());
+  page.appendChild(foot);
+}
+
+function recordScreen(page, recording) {
+  page.appendChild(header('Journal', chicagoStamp()));
+  page.appendChild(chipRow());
+  var stage = el('div', 'stage');
+  if (!recording) {
+    var go = el('button', 'record', 'Record');
+    go.type = 'button';
+    go.addEventListener('click', startRecording);
+    stage.appendChild(go);
+    stage.appendChild(el('div', 'elapsed idle', '0:00'));
+    stage.appendChild(el('div', 'nolimit', 'no time limit. take your time.'));
+    var tmr = el('div', 'ctl');
+    tmr.appendChild(testMicButton());
+    stage.appendChild(tmr);
+  } else {
+    var vz = null;
+    try { vz = Viz.panel(!!(live && live.paused)); } catch (errViz) { vz = null; }
+    stage.appendChild(vz || makeRing());
+    stage.appendChild(el('div', 'elapsed', live && live.started ? clock((Date.now() - live.started) / 1000) : '0:00'));
+    stage.lastChild.id = 'elapsed';
+    stage.appendChild(el('div', 'listen', live && live.paused ? 'paused' : 'listening…'));
+    stage.appendChild(el('div', 'nolimit', 'no time limit. take your time.'));
+  }
+  page.appendChild(stage);
+  page.appendChild(promptCard());
+  if (recording) {
+    var ctl = el('div', 'ctl');
+    if (live && live.rec && typeof live.rec.pause === 'function') {
+      var pause = el('button', 'btn quiet', live.paused ? 'Resume' : 'Pause');
+      pause.type = 'button';
+      pause.addEventListener('click', togglePause);
+      ctl.appendChild(pause);
+    }
+    var dim = el('button', 'btn quiet', 'Dim');
+    dim.type = 'button';
+    dim.addEventListener('click', function () { document.body.classList.add('dim'); });
+    ctl.appendChild(dim);
+    var stop = el('button', 'btn solid', 'Stop & save');
+    stop.type = 'button';
+    stop.addEventListener('click', function () { stopRecording(false); });
+    ctl.appendChild(stop);
+    page.appendChild(ctl);
+    var sync = el('div', 'sync');
+    sync.appendChild(el('b'));
+    sync.appendChild(document.createTextNode(syncLine()));
+    sync.id = 'sync';
+    page.appendChild(sync);
+  }
+}
+
+function makeRing() {
+  var ring = el('div', 'ring');
+  ring.appendChild(el('i'));
+  ring.appendChild(el('i'));
+  ring.appendChild(el('i'));
+  ring.appendChild(el('span', 'dot'));
+  return ring;
+}
+
+function syncLine() {
+  if (!lastUp) return 'saved on this phone as you go';
+  return 'saved to Drive as you go · last ' + clock((Date.now() - lastUp) / 1000) + ' ago';
+}
+
+function togglePause() {
+  if (!live || !live.rec) return;
+  if (live.paused) {
+    if (typeof live.rec.resume === 'function') live.rec.resume();
+    live.paused = false;
+  } else if (typeof live.rec.pause === 'function') {
+    live.rec.pause();
+    live.paused = true;
+  }
+  show('recording');
+}
+
+function startRecording() {
+  if (live || !EXEC) return;
+  if (!ticket) { show('expired'); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    reportError({ name: 'NotSupportedError', message: 'navigator.mediaDevices.getUserMedia is missing' }, 'getUserMedia');
+    return;
+  }
+  try { Viz.prime(); } catch (errViz) {}
+  var ask = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } };
+  navigator.mediaDevices.getUserMedia(ask).then(function (stream) {
+    var mime = pickMime();
+    if (!mime) {
+      stopTracks(stream);
+      reportError({ name: 'NotSupportedError', message: 'No supported MediaRecorder audio type' }, 'MediaRecorder');
+      return null;
+    }
+    post({ action: 'journalStart', ticket: ticket, mime: mime }).then(function (res) {
+      if (!res || !res.ok || !res.session) {
+        stopTracks(stream);
+        if (res && res.error === 'unauthorized') show('expired');
+        else if (res && res.error) {
+          var why = String(res.error).slice(0, 40) + (res.detail ? ' \u2014 ' + String(res.detail).slice(0, 120) : '');
+          noteStart('Could not start: ' + why);
+          reportQuiet({ name: 'start:' + String(res.error).slice(0, 40), message: String(res.detail || '') }, 'journalStart');
+        } else noteStart();
+        return;
+      }
+      begin(stream, mime, res);
+    }).catch(function () {
+      stopTracks(stream);
+      noteStart();
+    });
+  }).catch(function (err) {
+    reportError(err || { name: 'Error' }, 'getUserMedia');
+  });
+}
+
+function noteStart(text) {
+  show('record');
+  document.getElementById('page').appendChild(el('p', 'note', text || 'Could not start. Open Journal from Dan OS again.'));
+}
+
+// Send a diagnostic report without changing the screen, so Record stays usable for a retry.
+function reportQuiet(err, where) {
+  return collect(err, where).then(function (info) {
+    info.result = 'fail';
+    var body = { action: 'journalDiag', ticket: '' };
+    var k;
+    for (k in info) body[k] = info[k];
+    return post(body);
+  }).catch(function () {});
+}
+
+function pickMime() {
+  var types = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'];
+  if (!window.MediaRecorder || typeof MediaRecorder.isTypeSupported !== 'function') return '';
+  var i;
+  for (i = 0; i < types.length; i++) {
+    try { if (MediaRecorder.isTypeSupported(types[i])) return types[i]; } catch (err) {}
+  }
+  return '';
+}
+
+function begin(stream, mime, res) {
+  var rec;
+  try {
+    rec = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 32000 });
+  } catch (err0) {
+    stopTracks(stream);
+    reportError(err0 || { name: 'Error' }, 'MediaRecorder');
+    return;
+  }
+  rec.onerror = function (ev) {
+    var e = ev && ev.error ? ev.error : { name: 'MediaRecorderError', message: 'recorder error event' };
+    reportError(e, 'MediaRecorder.onerror');
+  };
+  live = {
+    session: res.session,
+    entry: res.entry || '',
+    mime: mime,
+    rec: rec,
+    stream: stream,
+    started: Date.now(),
+    hold: new Uint8Array(0),
+    next: 1,
+    queue: [],
+    finish: null,
+    paused: false,
+    stopping: false,
+    early: false,
+    wake: null,
+    seq: 0,
+    busy: false
+  };
+  uploads.push(live);
+  rec.ondataavailable = function (ev) {
+    if (!ev.data || !ev.data.size) return;
+    var blob = ev.data;
+    sliceChain = sliceChain.then(function () { return blob.arrayBuffer(); }).then(function (buf) {
+      if (!live || live.closed) return;
+      keepSlice(live, blob);
+      appendHold(live, new Uint8Array(buf));
+      drain(live, false);
+      persist(live);
+      pump(live);
+    });
+  };
+  rec.onstop = function () {
+    sliceChain.then(function () { finishLive(); });
+  };
+  rec.start(5000);
+  if (navigator.wakeLock && navigator.wakeLock.request) {
+    navigator.wakeLock.request('screen').then(function (lock) {
+      if (!live || live.stopping) { lock.release(); return; }
+      live.wake = lock;
+    }).catch(function () {});
+  }
+  try { Viz.attach(stream); } catch (errViz) {}
+  show('recording');
+}
+
+function appendHold(record, bytes) {
+  var next = new Uint8Array(record.hold.length + bytes.length);
+  next.set(record.hold, 0);
+  next.set(bytes, record.hold.length);
+  record.hold = next;
+}
+
+function drain(record, finalPass) {
+  while (record.hold.length >= CHUNK) cut(record, CHUNK);
+  if (!finalPass) return;
+  var whole = Math.floor(record.hold.length / BLOCK) * BLOCK;
+  if (whole) cut(record, whole);
+}
+
+function cut(record, n) {
+  var bytes = record.hold.subarray(0, n);
+  var copy = new Uint8Array(n);
+  copy.set(bytes);
+  record.hold = record.hold.subarray(n);
+  var rest = new Uint8Array(record.hold.length);
+  rest.set(record.hold);
+  record.hold = rest;
+  record.queue.push({ n: record.next, b64: uintToB64(copy) });
+  record.next += 1;
+}
+
+function finishLive() {
+  if (!live) return;
+  var record = live;
+  record.closed = true;
+  drain(record, true);
+  var tail = record.hold.length ? uintToB64(record.hold) : '';
+  record.hold = new Uint8Array(0);
+  record.finish = {
+    seconds: Math.round((Date.now() - record.started) / 1000),
+    stoppedEarly: !!record.early,
+    tag: picked || 'nightly',
+    privateOn: privateOn,
+    tail: tail,
+    sent: false,
+    length: clock(Math.round((Date.now() - record.started) / 1000))
+  };
+  stopTracks(record.stream);
+  releaseWake(record);
+  persist(record);
+  show('saving');
+  pump(record);
+}
+
+function stopRecording(early) {
+  if (!live || !live.rec || live.stopping) return;
+  live.stopping = true;
+  live.early = !!early;
+  document.body.classList.remove('dim');
+  try {
+    if (live.rec.state !== 'inactive') live.rec.stop();
+    else finishLive();
+  } catch (err) {
+    finishLive();
+  }
+}
+
+function stopTracks(stream) {
+  try { Viz.release(); } catch (errViz) {}
+  if (!stream || !stream.getTracks) return;
+  var tracks = stream.getTracks();
+  var i;
+  for (i = 0; i < tracks.length; i++) { try { tracks[i].stop(); } catch (err) {} }
+}
+
+function releaseWake(record) {
+  if (!record || !record.wake) return;
+  try { record.wake.release(); } catch (err) {}
+  record.wake = null;
+}
+
+function testMicButton() {
+  var btn = el('button', 'btn quiet', 'Test mic');
+  btn.type = 'button';
+  btn.addEventListener('click', testMic);
+  return btn;
+}
+
+function testMic() {
+  if (live) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    reportError({ name: 'NotSupportedError', message: 'navigator.mediaDevices.getUserMedia is missing' }, 'testMic');
+    return;
+  }
+  navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+    var tracks = stream.getAudioTracks ? stream.getAudioTracks().length : 0;
+    stopTracks(stream);
+    var ok = { name: 'Mic allowed', message: 'Audio tracks: ' + tracks + '. Nothing was recorded or saved.', ok: true };
+    reportResult(ok, 'testMic');
+  }).catch(function (err) {
+    reportError(err || { name: 'Error' }, 'testMic');
+  });
+}
+
+function permState() {
+  try {
+    if (!navigator.permissions || !navigator.permissions.query) return Promise.resolve('n/a');
+    return navigator.permissions.query({ name: 'microphone' }).then(function (r) { return r.state; }, function (e) { return 'err:' + (e && e.name); });
+  } catch (err) { return Promise.resolve('err:' + (err && err.name)); }
+}
+
+function storageState() {
+  try { localStorage.setItem('danos.probe', '1'); localStorage.removeItem('danos.probe'); return 'ok'; } catch (err) { return 'blocked:' + (err && err.name); }
+}
+
+function policyMic() {
+  try {
+    var p = document.permissionsPolicy || document.featurePolicy;
+    if (p && p.allowsFeature) return p.allowsFeature('microphone') ? 'allowed' : 'blocked';
+  } catch (err) {}
+  return 'n/a';
+}
+
+function collect(err, where) {
+  return permState().then(function (perm) {
+    var types = {};
+    try { types.mp4 = !!(window.MediaRecorder && MediaRecorder.isTypeSupported('audio/mp4')); types.webm = !!(window.MediaRecorder && MediaRecorder.isTypeSupported('audio/webm;codecs=opus')); } catch (e) {}
+    var framed = false;
+    try { framed = window.top !== window.self; } catch (e) { framed = true; }
+    var stamp = '';
+    try { stamp = new Date().toISOString(); } catch (e) {}
+    return {
+      where: where || '',
+      name: String(err && err.name || 'Error').slice(0, 80),
+      message: String(err && err.message || '').slice(0, 240),
+      ua: String(navigator.userAgent || '').slice(0, 240),
+      secure: String(window.isSecureContext),
+      opener: String(!!window.opener),
+      framed: String(framed),
+      origin: String(window.origin),
+      storage: storageState(),
+      micPerm: String(perm),
+      micPolicy: policyMic(),
+      hasTicket: String(!!ticket),
+      mp4: String(types.mp4),
+      webm: String(types.webm),
+      ts: stamp
+    };
+  });
+}
+
+function reportError(err, where) { return reportResult(err, where); }
+
+function reportResult(err, where) {
+  var good = !!(err && err.ok);
+  return collect(err, where).then(function (info) {
+    info.result = good ? 'ok' : 'fail';
+    show('diag', { good: good, info: info, status: 'Sending report…' });
+    var body = { action: 'journalDiag', ticket: ticket || '' };
+    var k;
+    for (k in info) body[k] = info[k];
+    return post(body).then(function (res) {
+      show('diag', { good: good, info: info, status: res && res.ok ? 'Report saved. Dan\u2019s helper can see it.' : 'Report not saved (the save endpoint has not been updated yet). Screenshot this screen.' });
+    }).catch(function () {
+      show('diag', { good: good, info: info, status: 'Report not sent (offline or blocked). Screenshot this screen.' });
+    });
+  });
+}
+
+function diagScreen(page, extra) {
+  var info = extra.info;
+  page.appendChild(header(extra.good ? 'Mic test' : 'Mic problem', chicagoStamp()));
+  var box = el('div', 'diag');
+  box.appendChild(el('div', 'big' + (extra.good ? ' good' : ''), info.name));
+  if (info.message) box.appendChild(el('div', 'msg', info.message));
+  box.appendChild(el('div', 'rep', extra.status));
+  var lines = ['where: ' + info.where, 'secure: ' + info.secure, 'framed: ' + info.framed + '  opener: ' + info.opener,
+    'storage: ' + info.storage + '  origin: ' + info.origin, 'mic permission: ' + info.micPerm + '  policy: ' + info.micPolicy,
+    'ticket: ' + info.hasTicket + '  mp4: ' + info.mp4 + '  webm: ' + info.webm, info.ua];
+  box.appendChild(el('pre', '', lines.join('\n')));
+  page.appendChild(box);
+  var ctl = el('div', 'ctl');
+  ctl.appendChild(testMicButton());
+  page.appendChild(ctl);
+}
+
+function post(body) {
+  return fetch(EXEC, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    credentials: 'omit',
+    cache: 'no-store',
+    body: JSON.stringify(body)
+  }).then(function (res) { return res.json(); });
+}
+
+function pump(record) {
+  if (!record || record.busy || !record.session) return;
+  if (navigator.onLine === false) return;
+  if (record.queue.length) {
+    var job = record.queue[0];
+    record.busy = true;
+    post({ action: 'journalChunk', session: record.session, n: job.n, b64: job.b64 }).then(function (res) {
+      record.busy = false;
+      if (res && res.ok) {
+        record.queue.shift();
+        if (record === live) lastUp = Date.now();
+        persist(record);
+        pump(record);
+        return;
+      }
+      if (res && res.error === 'bad chunk' && res.next === job.n + 1) {
+        record.queue.shift();
+        persist(record);
+        pump(record);
+        return;
+      }
+      retry(record);
+    }).catch(function () {
+      record.busy = false;
+      retry(record);
+    });
+    return;
+  }
+  if (record.finish && !record.finish.sent) {
+    record.busy = true;
+    var body = {
+      action: 'journalFinish',
+      session: record.session,
+      seconds: record.finish.seconds,
+      stoppedEarly: !!record.finish.stoppedEarly,
+      tag: record.finish.tag,
+      private: !!record.finish.privateOn
+    };
+    if (record.finish.tail) body.b64 = record.finish.tail;
+    post(body).then(function (res) {
+      record.busy = false;
+      if (res && res.ok) {
+        record.finish.sent = true;
+        clearSession(record.session);
+        if (record === live) {
+          var info = { length: record.finish.length, early: record.finish.stoppedEarly };
+          live = null;
+          show('saved', info);
+        }
+        return;
+      }
+      retry(record);
+    }).catch(function () {
+      record.busy = false;
+      retry(record);
+    });
+  }
+}
+
+function retry(record) {
+  setTimeout(function () { pump(record); }, 1500);
+}
+
+function uintToB64(bytes) {
+  var bin = '';
+  var step = 0x4000;
+  var i;
+  for (i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + step, bytes.length)));
+  }
+  return btoa(bin);
+}
+
+function b64ToUint(text) {
+  var bin = atob(text || '');
+  var out = new Uint8Array(bin.length);
+  var i;
+  for (i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function idb() {
+  return new Promise(function (resolve, reject) {
+    if (!window.indexedDB) { reject(new Error('no idb')); return; }
+    var req = indexedDB.open('danos-journal', 1);
+    req.onupgradeneeded = function () {
+      if (!req.result.objectStoreNames.contains('bits')) req.result.createObjectStore('bits');
+    };
+    req.onsuccess = function () { resolve(req.result); };
+    req.onerror = function () { reject(req.error); };
+  });
+}
+
+function idbOp(mode, run) {
+  return idb().then(function (db) {
+    return new Promise(function (resolve, reject) {
+      var tx = db.transaction('bits', mode);
+      var store = tx.objectStore('bits');
+      var req = run(store);
+      tx.oncomplete = function () { resolve(req ? req.result : null); };
+      tx.onerror = function () { reject(tx.error); };
+    });
+  }).catch(function () { return null; });
+}
+
+function keepSlice(record, blob) {
+  record.seq += 1;
+  idbOp('readwrite', function (store) { store.put(blob, 'slice:' + record.session + ':' + record.seq); });
+}
+
+function persist(record) {
+  idbOp('readwrite', function (store) {
+    store.put({
+      session: record.session,
+      entry: record.entry,
+      mime: record.mime,
+      next: record.next,
+      queue: record.queue,
+      hold: uintToB64(record.hold),
+      finish: record.finish
+    }, 'job:' + record.session);
+  });
+}
+
+function clearSession(session) {
+  idbOp('readwrite', function (store) {
+    var req = store.openCursor();
+    req.onsuccess = function () {
+      var cursor = req.result;
+      if (!cursor) return;
+      var key = String(cursor.key);
+      if (key.indexOf(session) >= 0) cursor.delete();
+      cursor.continue();
+    };
+  });
+}
+
+function resume() {
+  idb().then(function (db) {
+    var tx = db.transaction('bits', 'readonly');
+    var req = tx.objectStore('bits').getAllKeys();
+    req.onsuccess = function () {
+      var keys = req.result || [];
+      var i;
+      for (i = 0; i < keys.length; i++) {
+        if (String(keys[i]).indexOf('job:') !== 0) continue;
+        loadJob(keys[i]);
+      }
+    };
+  }).catch(function () {});
+}
+
+function loadJob(key) {
+  idb().then(function (db) {
+    var tx = db.transaction('bits', 'readonly');
+    var req = tx.objectStore('bits').get(key);
+    req.onsuccess = function () {
+      var saved = req.result;
+      if (!saved || !saved.session) return;
+      if (live && live.session === saved.session) return;
+      var record = {
+        session: saved.session,
+        entry: saved.entry || '',
+        mime: saved.mime || 'audio/mp4',
+        hold: b64ToUint(saved.hold || ''),
+        next: saved.next || 1,
+        queue: saved.queue || [],
+        finish: saved.finish || null,
+        busy: false
+      };
+      uploads.push(record);
+      pump(record);
+    };
+  }).catch(function () {});
+}
+
+document.getElementById('wake').addEventListener('click', function () {
+  document.body.classList.remove('dim');
+});
+document.addEventListener('visibilitychange', function () {
+  if (document.visibilityState === 'hidden') stopRecording(true);
+});
+function pumpAll() {
+  var i;
+  for (i = 0; i < uploads.length; i++) pump(uploads[i]);
+}
+window.addEventListener('online', pumpAll);
+setInterval(function () {
+  if (navigator.onLine === false) return;
+  pumpAll();
+}, 1000);
+setInterval(function () {
+  var elapsed = document.getElementById('elapsed');
+  if (elapsed && live && live.started && screen === 'recording') elapsed.textContent = clock((Date.now() - live.started) / 1000);
+  var sync = document.getElementById('sync');
+  if (sync && screen === 'recording') {
+    sync.textContent = '';
+    sync.appendChild(el('b'));
+    sync.appendChild(document.createTextNode(syncLine()));
+  }
+}, 500);
+
+if (!EXEC) show('setup');
+else if (!ticket) show('expired');
+else { resume(); show('record'); }
+</script>
+</body>
+</html>
