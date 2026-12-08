@@ -419,6 +419,11 @@ var privateOn = false;
 var promptsOpen = true;
 var screen = '';
 var live = null;
+var micNote = '';      // banner text while the phone has paused the mic
+var HIDE_GRACE_MS = 15000;  // a brief app switch, Control Center or screen-recording start must not end the entry
+var MUTE_GRACE_MS = 5000;   // a brief mic mute is tolerated for this long
+var hideTimer = 0;
+var starting = false; // true from the Record tap until the server answers, so a second tap cannot start a second session
 var uploads = [];
 var sliceChain = Promise.resolve();
 var lastUp = 0;
@@ -624,7 +629,10 @@ function savedScreen(page, info) {
   page.appendChild(header('Saved', chicagoStamp()));
   var stage = el('div', 'stage');
   stage.appendChild(el('div', 'elapsed', info && info.length ? info.length : ''));
-  if (info && info.early) stage.appendChild(el('p', 'note', 'Stopped early. The part you got is saved.'));
+  if (info && info.lost) {
+    stage.appendChild(el('p', 'note', 'Your phone took the mic. The part you got is saved.'));
+    stage.appendChild(el('p', 'note', 'To keep going, tap Back to Dan OS, then Journal.'));
+  } else if (info && info.early) stage.appendChild(el('p', 'note', 'Stopped early. The part you got is saved.'));
   page.appendChild(stage);
   var foot = el('div', 'foot');
   foot.appendChild(backButton());
@@ -662,6 +670,7 @@ function recordScreen(page, recording) {
     stage.appendChild(el('div', 'elapsed', live && live.started ? clock((Date.now() - live.started) / 1000) : '0:00'));
     stage.lastChild.id = 'elapsed';
     stage.appendChild(el('div', 'listen', live && live.paused ? 'paused' : 'listening…'));
+    if (micNote) stage.appendChild(el('p', 'note', micNote));
     stage.appendChild(el('div', 'nolimit', 'no time limit. take your time.'));
   }
   page.appendChild(stage);
@@ -718,24 +727,30 @@ function togglePause() {
 }
 
 function startRecording() {
-  if (live || !EXEC) return;
+  if (live || starting || !EXEC) return;
   if (!ticket) { show('expired'); return; }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     reportError({ name: 'NotSupportedError', message: 'navigator.mediaDevices.getUserMedia is missing' }, 'getUserMedia');
     return;
   }
+  starting = true;
+  var recBtn = document.querySelector('button.record');
+  if (recBtn) { recBtn.disabled = true; recBtn.textContent = 'Starting\u2026'; }
   try { Viz.prime(); } catch (errViz) {}
   var ask = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } };
   navigator.mediaDevices.getUserMedia(ask).then(function (stream) {
     var mime = pickMime();
     if (!mime) {
+      starting = false;
       stopTracks(stream);
       reportError({ name: 'NotSupportedError', message: 'No supported MediaRecorder audio type' }, 'MediaRecorder');
       return null;
     }
     post({ action: 'journalStart', ticket: ticket, mime: mime }).then(function (res) {
+      starting = false;
       if (!res || !res.ok || !res.session) {
         stopTracks(stream);
+        if (live) return; // a recording is already running: never replace its screen with Expired or an error
         if (res && res.error === 'unauthorized') show('expired');
         else if (res && res.error) {
           var why = String(res.error).slice(0, 40) + (res.detail ? ' \u2014 ' + String(res.detail).slice(0, 120) : '');
@@ -746,10 +761,12 @@ function startRecording() {
       }
       begin(stream, mime, res);
     }).catch(function () {
+      starting = false;
       stopTracks(stream);
       noteStart();
     });
   }).catch(function (err) {
+    starting = false;
     reportError(err || { name: 'Error' }, 'getUserMedia');
   });
 }
@@ -834,6 +851,7 @@ function begin(stream, mime, res) {
       live.wake = lock;
     }).catch(function () {});
   }
+  watchMic(live, stream);
   try { Viz.attach(stream); } catch (errViz) {}
   show('recording');
 }
@@ -868,12 +886,14 @@ function finishLive() {
   if (!live) return;
   var record = live;
   record.closed = true;
+  try { var tr0 = micTrack(record); if (tr0 && tr0.readyState === 'ended') { record.early = true; record.lost = true; } } catch (errT) {}
   drain(record, true);
   var tail = record.hold.length ? uintToB64(record.hold) : '';
   record.hold = new Uint8Array(0);
   record.finish = {
     seconds: Math.round((Date.now() - record.started) / 1000),
     stoppedEarly: !!record.early,
+    lost: !!record.lost,
     tag: picked || 'nightly',
     privateOn: privateOn,
     tail: tail,
@@ -887,10 +907,50 @@ function finishLive() {
   pump(record);
 }
 
-function stopRecording(early) {
+function micTrack(record) {
+  try { return record && record.stream && record.stream.getAudioTracks()[0] || null; } catch (err) { return null; }
+}
+
+function micDead(record) {
+  var t = micTrack(record);
+  return !!(t && (t.readyState === 'ended' || t.muted));
+}
+
+// The phone can take the mic (Control Center, screen recording, a call, lock). Watch the track instead of guessing from visibility.
+function watchMic(record, stream) {
+  var t;
+  try { t = stream.getAudioTracks()[0]; } catch (err) { t = null; }
+  if (!t) return;
+  var muteTimer = 0;
+  t.addEventListener('ended', function () { if (record === live) micLost(record); });
+  t.addEventListener('mute', function () {
+    if (record !== live || record.stopping) return;
+    micNote = 'Your phone paused the mic\u2026';
+    if (screen === 'recording') show('recording');
+    clearTimeout(muteTimer);
+    muteTimer = setTimeout(function () { if (record === live && micDead(record)) micLost(record); }, MUTE_GRACE_MS);
+  });
+  t.addEventListener('unmute', function () {
+    clearTimeout(muteTimer);
+    if (record !== live) return;
+    micNote = '';
+    if (screen === 'recording') show('recording');
+  });
+}
+
+function micLost(record) {
+  if (!record || record !== live || record.stopping) return;
+  record.lost = true;
+  stopRecording(true, true);
+}
+
+function stopRecording(early, lost) {
   if (!live || !live.rec || live.stopping) return;
   live.stopping = true;
   live.early = !!early;
+  if (lost) live.lost = true;
+  micNote = '';
+  clearTimeout(hideTimer);
   document.body.classList.remove('dim');
   try {
     if (live.rec.state !== 'inactive') live.rec.stop();
@@ -1074,7 +1134,7 @@ function pump(record) {
         record.finish.sent = true;
         clearSession(record.session);
         if (record === live) {
-          var info = { length: record.finish.length, early: record.finish.stoppedEarly };
+          var info = { length: record.finish.length, early: record.finish.stoppedEarly, lost: !!record.finish.lost };
           live = null;
           show('saved', info);
         }
@@ -1209,7 +1269,18 @@ document.getElementById('wake').addEventListener('click', function () {
   document.body.classList.remove('dim');
 });
 document.addEventListener('visibilitychange', function () {
-  if (document.visibilityState === 'hidden') stopRecording(true);
+  if (!live || live.stopping) return;
+  clearTimeout(hideTimer);
+  if (document.visibilityState === 'hidden') {
+    // Grace period: only stop if the page is STILL hidden after a while and the mic is gone.
+    hideTimer = setTimeout(function () {
+      if (live && !live.stopping && document.visibilityState === 'hidden' && micDead(live)) stopRecording(true, true);
+    }, HIDE_GRACE_MS);
+    return;
+  }
+  // Back on screen: if the phone ended the mic while we were away, say so. Otherwise keep recording.
+  var t = micTrack(live);
+  if (t && t.readyState === 'ended') micLost(live);
 });
 function pumpAll() {
   var i;
