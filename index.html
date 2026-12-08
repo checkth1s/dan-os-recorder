@@ -29,6 +29,8 @@ button,a{font:inherit;color:inherit}
 .ring i:nth-child(2){inset:18px;opacity:.5}
 .ring i:nth-child(3){inset:36px;opacity:1;background:var(--wash)}
 .dot{width:22px;height:22px;border-radius:50%;background:var(--red);position:relative;z-index:1}
+.viz{position:relative;width:100%;height:clamp(170px,30vh,260px);border-radius:22px;overflow:hidden;background:radial-gradient(ellipse at 50% 60%,#2a1511 0%,#150e0c 55%,#0d0908 100%);box-shadow:inset 0 0 0 1px rgba(255,255,255,.05)}
+.viz canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
 .elapsed{font:600 40px/44px "Segoe UI",system-ui,sans-serif;letter-spacing:-.04em;margin-top:18px;color:var(--faint);font-variant-numeric:tabular-nums}
 .elapsed.idle{margin-top:14px;font-size:22px;line-height:28px}
 .listen{margin-top:2px;font:700 18px/24px "Segoe Script","Bradley Hand","Comic Sans MS",cursive;color:var(--red)}
@@ -49,6 +51,7 @@ button,a{font:inherit;color:inherit}
 .plain{margin-top:18px}
 .plain .name{margin-top:8px;font:700 22px/28px "Segoe UI",system-ui,sans-serif;color:var(--red)}
 .foot{margin-top:auto;display:flex;justify-content:center;padding-top:16px}
+.backbox{display:flex;flex-direction:column;align-items:center}
 .wake{display:none}
 .diag{margin-top:18px;text-align:left}
 .diag .big{font:700 30px/34px "Segoe UI",system-ui,sans-serif;color:var(--red);word-break:break-word}
@@ -65,6 +68,342 @@ body.dim .wake{display:block;position:fixed;inset:0;border:0;background:#000;col
 <div class="page" id="page"></div>
 <button type="button" class="wake" id="wake">lit</button>
 <script src="config.js"></script>
+<script id="viz">
+/* Journal visualizer: smoke and embers.
+   Listen-only. It reads the mic stream through an AnalyserNode (fftSize 256) that is NEVER connected to the
+   speakers, and it never touches MediaRecorder, upload, tickets, chips or saving. Any failure falls back to the
+   old ring and recording carries on. */
+var Viz = (function () {
+  var N = 150;              // ember particles
+  var WISPS = 5, PUFFS = 18; // smoke curls: 5 wisps, each a ribbon of 18 soft puffs
+  var FRAME_MS = 1000 / 30; // 30 fps cap
+  var HEAT = ['255,252,225', '255,222,140', '255,168,64', '240,98,36', '196,56,30', '118,30,24'];
+  var S = {
+    ctx: null, src: null, an: null, td: null, fd: null,
+    ready: false, failed: false, forceReduced: null,
+    panel: null, cv: null, g: null, w: 0, h: 0, dpr: 1, fitIn: 0,
+    raf: 0, timer: 0, last: 0, time: 0, resumeIn: 0,
+    level: 0, raw: 0, low: 0, high: 0, burst: 0, budget: 0,
+    paused: false, reduced: false, listening: false
+  };
+  var spr = null;
+  var px = new Float32Array(N), py = new Float32Array(N), vx = new Float32Array(N), vy = new Float32Array(N);
+  var age = new Float32Array(N), life = new Float32Array(N), size = new Float32Array(N), seed = new Float32Array(N);
+  var wispX = new Float32Array(WISPS), wispPh = new Float32Array(WISPS), wispSp = new Float32Array(WISPS);
+  var i0;
+  for (i0 = 0; i0 < N; i0++) { age[i0] = 1; life[i0] = 1; }          // all start dead
+  for (i0 = 0; i0 < WISPS; i0++) {                                    // fixed look for each wisp
+    wispX[i0] = (i0 + 0.5) / WISPS;
+    wispPh[i0] = i0 * 1.9 + 0.7;
+    wispSp[i0] = 0.05 + (i0 % 3) * 0.02;
+  }
+
+  function noop() {}
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function mk(w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+  // Pre-render every sprite once, so the frame loop only calls drawImage (no gradients, no strings, no allocations).
+  function build() {
+    if (spr) return;
+    var out = { ember: [], smoke: [], glow: null };
+    var k, c, g, r;
+    for (k = 0; k < HEAT.length; k++) {
+      c = mk(32, 32); g = c.getContext('2d');
+      r = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+      r.addColorStop(0, 'rgba(255,255,240,1)');
+      r.addColorStop(0.18, 'rgba(' + HEAT[k] + ',1)');
+      r.addColorStop(0.5, 'rgba(' + HEAT[k] + ',0.35)');
+      r.addColorStop(1, 'rgba(' + HEAT[k] + ',0)');
+      g.fillStyle = r; g.fillRect(0, 0, 32, 32);
+      out.ember.push(c);
+    }
+    c = mk(128, 128); g = c.getContext('2d');
+    r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    r.addColorStop(0, 'rgba(230,70,44,0.95)');
+    r.addColorStop(0.35, 'rgba(182,55,42,0.45)');
+    r.addColorStop(1, 'rgba(182,55,42,0)');
+    g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+    out.glow = c;
+    // 3 irregular smoke blobs: a few overlapping soft circles, fixed layout (no randomness needed)
+    var layouts = [
+      [[64, 64, 52], [44, 74, 34], [84, 52, 30], [70, 86, 26]],
+      [[60, 60, 50], [86, 70, 32], [38, 50, 30], [56, 90, 24]],
+      [[66, 62, 54], [42, 60, 30], [78, 84, 30], [88, 46, 24]]
+    ];
+    var j, L;
+    for (k = 0; k < layouts.length; k++) {
+      c = mk(128, 128); g = c.getContext('2d');
+      L = layouts[k];
+      for (j = 0; j < L.length; j++) {
+        r = g.createRadialGradient(L[j][0], L[j][1], 0, L[j][0], L[j][1], L[j][2]);
+        r.addColorStop(0, 'rgba(240,232,222,0.9)');
+        r.addColorStop(0.5, 'rgba(215,205,195,0.35)');
+        r.addColorStop(1, 'rgba(200,190,180,0)');
+        g.fillStyle = r; g.fillRect(0, 0, 128, 128);
+      }
+      out.smoke.push(c);
+    }
+    spr = out;
+  }
+
+  function dimmed() { return !!(document.body && document.body.classList.contains('dim')); }
+
+  function reducedMotion() {
+    if (S.forceReduced !== null) return !!S.forceReduced;
+    try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; }
+  }
+
+  // ---- audio plumbing -------------------------------------------------------------------------------------
+  // Called inside the Record tap (iOS only allows an AudioContext to start from a tap).
+  function prime() {
+    try {
+      S.failed = false;
+      S.level = 0; S.raw = 0; S.low = 0; S.high = 0; S.burst = 0; S.budget = 0;
+      for (var q = 0; q < N; q++) age[q] = life[q];
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!S.ctx) S.ctx = new AC();
+      nudge();
+    } catch (e) { S.ctx = null; }
+  }
+
+  function nudge() {
+    try {
+      if (S.ctx && S.ctx.state !== 'running' && S.ctx.resume) {
+        var p = S.ctx.resume();
+        if (p && p.catch) p.catch(noop);
+      }
+    } catch (e) {}
+  }
+
+  // Attach to the existing mic stream. The analyser is a dead end: nothing is connected to ctx.destination.
+  function attach(stream) {
+    try {
+      if (!S.ctx || !stream) return false;
+      nudge();
+      var src = S.ctx.createMediaStreamSource(stream);
+      var an = S.ctx.createAnalyser();
+      an.fftSize = 256;
+      an.smoothingTimeConstant = 0.5;
+      src.connect(an);
+      S.src = src;
+      useAnalyser(an);
+      document.addEventListener('pointerdown', nudge, true);
+      document.addEventListener('touchend', nudge, true);
+      return true;
+    } catch (e) {
+      release();
+      return false;
+    }
+  }
+
+  // Also used by demo.html, which passes a fake analyser (no mic needed).
+  function useAnalyser(an) {
+    S.an = an;
+    S.td = new Uint8Array(an.fftSize);
+    S.fd = new Uint8Array(an.frequencyBinCount);
+    S.ready = true;
+    S.failed = false;
+  }
+
+  function release() {
+    stopLoop();
+    var c = S.ctx;
+    try { document.removeEventListener('pointerdown', nudge, true); document.removeEventListener('touchend', nudge, true); } catch (e) {}
+    try { if (S.src) S.src.disconnect(); } catch (e) {}
+    try { if (S.an && S.an.disconnect) S.an.disconnect(); } catch (e) {}
+    S.ctx = null; S.src = null; S.an = null; S.td = null; S.fd = null;
+    S.ready = false; S.cv = null; S.g = null; S.panel = null; S.w = 0; S.h = 0;
+    try { if (c && c.close) { var p = c.close(); if (p && p.catch) p.catch(noop); } } catch (e) {}
+  }
+
+  // ---- panel ----------------------------------------------------------------------------------------------
+  // Returns a dark rounded panel with a canvas, or null (caller then shows the old ring).
+  function panel(paused) {
+    try {
+      if (!S.ready || S.failed) return null;
+      build();
+      var box = document.createElement('div');
+      box.className = 'viz';
+      var cv = document.createElement('canvas');
+      cv.setAttribute('aria-hidden', 'true');
+      box.appendChild(cv);
+      var g = cv.getContext('2d');
+      if (!g) return null;
+      S.panel = box; S.cv = cv; S.g = g; S.w = 0; S.h = 0; S.fitIn = 0;
+      S.paused = !!paused;
+      S.reduced = reducedMotion();
+      startLoop();
+      return box;
+    } catch (e) {
+      fail(e);
+      return null;
+    }
+  }
+
+  function fit() {
+    var cv = S.cv;
+    if (!cv) return;
+    var w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; }
+    S.g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    S.w = w; S.h = h; S.dpr = dpr;
+  }
+
+  function fail(err) {
+    S.failed = true;
+    var p = S.panel;
+    stopLoop();
+    try {
+      if (p && p.parentNode && typeof makeRing === 'function') p.parentNode.replaceChild(makeRing(), p);
+    } catch (e) {}
+    // close the audio context, but leave the mic stream and the recorder alone
+    release();
+    try { if (window.console && console.warn) console.warn('visualizer off:', err && err.name); } catch (e) {}
+  }
+
+  // ---- loop -----------------------------------------------------------------------------------------------
+  function stopLoop() {
+    if (S.raf) { try { cancelAnimationFrame(S.raf); } catch (e) {} S.raf = 0; }
+    if (S.timer) { clearTimeout(S.timer); S.timer = 0; }
+  }
+
+  function startLoop() {
+    stopLoop();
+    S.last = 0;
+    S.raf = requestAnimationFrame(loop);
+  }
+
+  // Hidden page or Dim: stop drawing completely, only check back now and then.
+  function sleepCheck() {
+    S.timer = 0;
+    if (!S.cv) return;
+    if (document.hidden || dimmed()) { S.timer = setTimeout(sleepCheck, 400); return; }
+    startLoop();
+  }
+
+  function loop(ts) {
+    S.raf = 0;
+    if (!S.cv) return;
+    if (document.hidden || dimmed()) { S.timer = setTimeout(sleepCheck, 400); return; }
+    S.raf = requestAnimationFrame(loop);
+    var gap = S.reduced ? 66 : FRAME_MS;
+    if (S.last && ts - S.last < gap - 2) return;
+    var dt = S.last ? Math.min(0.1, (ts - S.last) / 1000) : 1 / 30;
+    S.last = ts;
+    try { step(dt); } catch (e) { fail(e); }
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && S.cv && !S.raf && !S.timer) { try { startLoop(); } catch (e) {} }
+  });
+
+  function readAudio(dt) {
+    var an = S.an, td = S.td, fd = S.fd, i, sum = 0, v;
+    an.getByteTimeDomainData(td);
+    for (i = 0; i < td.length; i++) { v = (td[i] - 128) / 128; sum += v * v; }
+    var rms = Math.sqrt(sum / td.length);
+    an.getByteFrequencyData(fd);
+    var lo = 0, hi = 0;
+    for (i = 1; i < 5; i++) lo += fd[i];
+    for (i = 25; i < 70; i++) hi += fd[i];
+    var raw = clamp(Math.pow(clamp(rms * 5, 0, 1), 0.7), 0, 1);
+    if (raw - S.raw > 0.22) S.burst = 1;                 // sudden onset: extra burst of embers
+    S.raw = raw;
+    S.level += (raw - S.level) * (raw > S.level ? 0.55 : 0.14);
+    S.low += (lo / 4 / 255 - S.low) * 0.3;
+    S.high += (hi / 45 / 255 - S.high) * 0.3;
+  }
+
+  function step(dt) {
+    if (S.fitIn-- <= 0) { fit(); S.fitIn = 30; }
+    if (!S.w) return;
+    S.time += dt;
+    var t = S.time;
+    if (S.ctx && S.ctx.state !== 'running' && (S.resumeIn -= dt) <= 0) { S.resumeIn = 2; nudge(); }
+    var lvl;
+    if (S.paused) {                                      // calm idle breath, ignores the mic
+      lvl = 0.07 + 0.03 * Math.sin(t * 1.3);
+      S.level += (lvl - S.level) * 0.1;
+      lvl = S.level;
+    } else {
+      readAudio(dt);
+      lvl = S.level;
+    }
+    S.burst = Math.max(0, S.burst - dt * 2.5);
+
+    var g = S.g, w = S.w, h = S.h, cx = w * 0.5, cy = h * 0.56;
+    g.globalCompositeOperation = 'source-over';
+    g.globalAlpha = 1;
+    g.clearRect(0, 0, w, h);
+
+    // red glow in the middle, grows with loudness
+    var gr = Math.min(w, h) * (S.reduced ? 0.22 + 0.5 * lvl : 0.26 + 0.42 * lvl + 0.18 * S.low);
+    g.globalAlpha = S.reduced ? 0.25 + 0.55 * lvl : 0.16 + 0.55 * lvl;
+    g.drawImage(spr.glow, cx - gr, cy - gr, gr * 2, gr * 2);
+    if (S.reduced) { g.globalAlpha = 1; return; }
+
+    // smoke curls rising and swaying; thicker and brighter with loudness
+    var i, j, u, x, y, sz, a, base = 0.08 + lvl * 0.22;
+    for (i = 0; i < WISPS; i++) {
+      for (j = 0; j < PUFFS; j++) {
+        u = (j / PUFFS + t * wispSp[i]) % 1;
+        y = h * (1.08 - 1.16 * u);
+        x = w * wispX[i] + Math.sin(u * 6.3 + wispPh[i] + t * 0.5) * w * (0.07 + 0.11 * lvl) + Math.sin(u * 13 + wispPh[i] * 2 + t * 0.9) * w * (0.02 + 0.03 * lvl);
+        sz = (24 + u * 40) * (0.85 + lvl * 0.5);
+        a = Math.sin(3.14159 * u) * base;
+        g.globalAlpha = a;
+        g.drawImage(spr.smoke[(i + j) % 3], x - sz * 0.5, y - sz * 0.5, sz, sz);
+      }
+    }
+
+    // embers
+    g.globalCompositeOperation = 'lighter';
+    var drag = Math.exp(-1.15 * dt), rise = 26 + lvl * 40;
+    S.budget = Math.min(30, S.budget + (9 + lvl * 190 + S.burst * 260 + S.high * 40) * dt);
+    var k, hi, s, sp, ang, r, m = Math.min(w, h);
+    for (i = 0; i < N; i++) {
+      if (age[i] >= life[i]) {
+        if (S.budget < 1) continue;
+        S.budget -= 1;
+        ang = Math.random() * 6.2832;
+        r = Math.random() * m * 0.12;
+        px[i] = cx + Math.cos(ang) * r;
+        py[i] = cy + Math.sin(ang) * r;
+        sp = 30 + Math.random() * 70 + lvl * Math.random() * 420 + S.burst * Math.random() * 200;
+        vx[i] = Math.cos(ang) * sp;
+        vy[i] = Math.sin(ang) * sp - 18;
+        age[i] = 0;
+        life[i] = 0.8 + Math.random() * 1.6;
+        size[i] = 2.4 + Math.random() * 3.2 + lvl * 3.2;
+        seed[i] = Math.random() * 100;
+      }
+      age[i] += dt;
+      k = age[i] / life[i];
+      if (k >= 1) continue;
+      vx[i] *= drag; vy[i] = vy[i] * drag - rise * dt;
+      px[i] += (vx[i] + Math.sin(seed[i] + age[i] * 5) * 12) * dt;
+      py[i] += vy[i] * dt;
+      hi = (k * 6) | 0; if (hi > 5) hi = 5;
+      s = size[i] * (1.15 - 0.55 * k);
+      g.globalAlpha = (1 - k) * (0.65 + 0.35 * Math.sin(seed[i] * 7 + age[i] * 28));
+      g.drawImage(spr.ember[hi], px[i] - s, py[i] - s, s * 2, s * 2);
+    }
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  return {
+    prime: prime, attach: attach, release: release, panel: panel, useAnalyser: useAnalyser,
+    setReduced: function (v) { S.forceReduced = v; if (S.cv) S.reduced = reducedMotion(); },
+    setPaused: function (v) { S.paused = !!v; },
+    state: function () { return { ready: S.ready, failed: S.failed, running: !!S.cv, level: S.level, ctx: S.ctx ? S.ctx.state : 'none' }; }
+  };
+})();
+</script>
 <script>
 var EXEC = String(window.DANOS_EXEC || '').trim();
 var BACK = String(window.DANOS_BACK || '').trim();
@@ -72,6 +411,7 @@ var CHUNK = 1024 * 1024;
 var BLOCK = 256 * 1024;
 var TAGS = [['nightly', 'Nightly'], ['money', 'Money'], ['idea', 'Idea']];
 var PROMPTS = ['A win today', 'Energy and mood', 'Learned, or stuck on', "Tomorrow: if it's ___, then I'll ___"];
+var backFromHash = '';
 var ticket = readTicket();
 var picked = chicagoHour() >= 18 ? 'nightly' : '';
 var privateOn = false;
@@ -86,7 +426,21 @@ try { promptsOpen = localStorage.getItem('danos.journal.prompts') !== 'hide'; } 
 function readTicket() {
   var hash = String(location.hash || '');
   var value = '';
-  if (hash.indexOf('#t=') === 0) value = decodeURIComponent(hash.slice(3).split('&')[0]);
+  if (hash.indexOf('#t=') === 0) {
+    var rest = hash.slice(3);
+    var amp = rest.indexOf('&');
+    var rawTicket = amp === -1 ? rest : rest.slice(0, amp);
+    try { value = decodeURIComponent(rawTicket); } catch (errT) { value = rawTicket; }
+    if (amp !== -1) {
+      var parts = rest.slice(amp + 1).split('&');
+      var i;
+      for (i = 0; i < parts.length; i++) {
+        if (parts[i].indexOf('back=') === 0) {
+          try { backFromHash = decodeURIComponent(parts[i].slice(5)); } catch (errB) { backFromHash = ''; }
+        }
+      }
+    }
+  }
   try { history.replaceState(null, '', location.pathname + location.search); } catch (err) {}
   return value;
 }
@@ -176,14 +530,59 @@ function promptCard() {
   return box;
 }
 
+function safePhoneUrl(url) {
+  var raw = String(url || '').trim();
+  if (!raw || raw.indexOf('https://') !== 0 || /\s/.test(raw) || raw.length > 300) return '';
+  try {
+    var u = new URL(raw);
+    if (u.username || u.password) return '';
+    if (u.hostname !== 'script.google.com') return '';
+    if (!/^\/macros\/s\/[^/]+\/exec\/?$/.test(u.pathname)) return '';
+    u.hash = '';
+    u.searchParams.set('view', 'phone');
+    return u.toString();
+  } catch (err) {
+    return '';
+  }
+}
+
+function resolveBackUrl() {
+  var dest = safePhoneUrl(BACK) || safePhoneUrl(backFromHash) || safePhoneUrl(document.referrer);
+  return dest || '';
+}
+
+function goBackToDanOs(event) {
+  var dest = resolveBackUrl();
+  try { window.close(); } catch (err) {}
+  // If this control is a real link, let the default navigation run so iPhone
+  // Safari keeps the user gesture. A successful close unloads this tab first.
+  if (dest && event && event.currentTarget && event.currentTarget.tagName === 'A') return;
+  if (event && event.preventDefault) event.preventDefault();
+  setTimeout(function () {
+    if (dest) location.href = dest;
+    else try { history.back(); } catch (err2) {}
+  }, 300);
+}
+
 function backButton() {
-  var btn = el('button', 'btn quiet', 'Back to Dan OS');
-  btn.type = 'button';
-  btn.addEventListener('click', function () {
-    if (BACK.indexOf('https://') === 0) location.href = BACK;
-    else history.back();
-  });
-  return btn;
+  var dest = resolveBackUrl();
+  var box = el('div', 'backbox');
+  var btn;
+  if (dest) {
+    btn = el('a', 'btn quiet', 'Back to Dan OS');
+    btn.setAttribute('href', dest);
+    btn.setAttribute('rel', 'noopener');
+  } else {
+    btn = el('button', 'btn quiet', 'Back to Dan OS');
+    btn.type = 'button';
+    box.appendChild(btn);
+    box.appendChild(el('p', 'note', 'If this stays open, close the tab to return to Dan OS.'));
+    btn.addEventListener('click', goBackToDanOs);
+    return box;
+  }
+  btn.addEventListener('click', goBackToDanOs);
+  box.appendChild(btn);
+  return box;
 }
 
 function show(mode, extra) {
@@ -256,12 +655,9 @@ function recordScreen(page, recording) {
     tmr.appendChild(testMicButton());
     stage.appendChild(tmr);
   } else {
-    var ring = el('div', 'ring');
-    ring.appendChild(el('i'));
-    ring.appendChild(el('i'));
-    ring.appendChild(el('i'));
-    ring.appendChild(el('span', 'dot'));
-    stage.appendChild(ring);
+    var vz = null;
+    try { vz = Viz.panel(!!(live && live.paused)); } catch (errViz) { vz = null; }
+    stage.appendChild(vz || makeRing());
     stage.appendChild(el('div', 'elapsed', live && live.started ? clock((Date.now() - live.started) / 1000) : '0:00'));
     stage.lastChild.id = 'elapsed';
     stage.appendChild(el('div', 'listen', live && live.paused ? 'paused' : 'listening…'));
@@ -294,6 +690,15 @@ function recordScreen(page, recording) {
   }
 }
 
+function makeRing() {
+  var ring = el('div', 'ring');
+  ring.appendChild(el('i'));
+  ring.appendChild(el('i'));
+  ring.appendChild(el('i'));
+  ring.appendChild(el('span', 'dot'));
+  return ring;
+}
+
 function syncLine() {
   if (!lastUp) return 'saved on this phone as you go';
   return 'saved to Drive as you go · last ' + clock((Date.now() - lastUp) / 1000) + ' ago';
@@ -318,6 +723,7 @@ function startRecording() {
     reportError({ name: 'NotSupportedError', message: 'navigator.mediaDevices.getUserMedia is missing' }, 'getUserMedia');
     return;
   }
+  try { Viz.prime(); } catch (errViz) {}
   var ask = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } };
   navigator.mediaDevices.getUserMedia(ask).then(function (stream) {
     var mime = pickMime();
@@ -330,7 +736,11 @@ function startRecording() {
       if (!res || !res.ok || !res.session) {
         stopTracks(stream);
         if (res && res.error === 'unauthorized') show('expired');
-        else noteStart();
+        else if (res && res.error) {
+          var why = String(res.error).slice(0, 40) + (res.detail ? ' \u2014 ' + String(res.detail).slice(0, 120) : '');
+          noteStart('Could not start: ' + why);
+          reportQuiet({ name: 'start:' + String(res.error).slice(0, 40), message: String(res.detail || '') }, 'journalStart');
+        } else noteStart();
         return;
       }
       begin(stream, mime, res);
@@ -343,9 +753,20 @@ function startRecording() {
   });
 }
 
-function noteStart() {
+function noteStart(text) {
   show('record');
-  document.getElementById('page').appendChild(el('p', 'note', 'Could not start. Open Journal from Dan OS again.'));
+  document.getElementById('page').appendChild(el('p', 'note', text || 'Could not start. Open Journal from Dan OS again.'));
+}
+
+// Send a diagnostic report without changing the screen, so Record stays usable for a retry.
+function reportQuiet(err, where) {
+  return collect(err, where).then(function (info) {
+    info.result = 'fail';
+    var body = { action: 'journalDiag', ticket: '' };
+    var k;
+    for (k in info) body[k] = info[k];
+    return post(body);
+  }).catch(function () {});
 }
 
 function pickMime() {
@@ -412,6 +833,7 @@ function begin(stream, mime, res) {
       live.wake = lock;
     }).catch(function () {});
   }
+  try { Viz.attach(stream); } catch (errViz) {}
   show('recording');
 }
 
@@ -478,6 +900,7 @@ function stopRecording(early) {
 }
 
 function stopTracks(stream) {
+  try { Viz.release(); } catch (errViz) {}
   if (!stream || !stream.getTracks) return;
   var tracks = stream.getTracks();
   var i;
