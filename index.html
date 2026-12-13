@@ -750,11 +750,6 @@ function startRecording() {
   });
 }
 
-function noteStart(text) {
-  show('record');
-  document.getElementById('page').appendChild(el('p', 'note', text || 'Could not start. Open Journal from Dan OS again.'));
-}
-
 // One shape for a journalStart that did not return a session.
 // {screen:'expired'} or {note, diag?}. A network failure is classifyStart(null).
 function classifyStart(res) {
@@ -776,7 +771,8 @@ function applyStartFailure(failure) {
     show('expired');
     return;
   }
-  noteStart(failure.note);
+  show('record');
+  document.getElementById('page').appendChild(el('p', 'note', failure.note));
   if (failure.diag) reportQuiet(failure.diag, 'journalStart');
 }
 
