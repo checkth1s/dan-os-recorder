@@ -409,6 +409,8 @@ var EXEC = String(window.DANOS_EXEC || '').trim();
 var BACK = String(window.DANOS_BACK || '').trim();
 var CHUNK = 1024 * 1024;
 var BLOCK = 256 * 1024;
+// On-screen start note only. collect() already caps what a diagnostic stores.
+var NOTE_MAX = 180;
 var TAGS = [['nightly', 'Nightly'], ['money', 'Money'], ['idea', 'Idea']];
 var PROMPTS = ['A win today', 'Energy and mood', 'Learned, or stuck on', "Tomorrow: if it's ___, then I'll ___"];
 var backFromHash = '';
@@ -733,39 +735,51 @@ function startRecording() {
       return null;
     }
     post({ action: 'journalStart', ticket: ticket, mime: mime }).then(function (res) {
-      if (!res || !res.ok || !res.session) {
-        stopTracks(stream);
-        if (res && res.error === 'unauthorized') show('expired');
-        else if (res && res.error) {
-          var why = String(res.error).slice(0, 40) + (res.detail ? ' \u2014 ' + String(res.detail).slice(0, 120) : '');
-          noteStart('Could not start: ' + why);
-          reportQuiet({ name: 'start:' + String(res.error).slice(0, 40), message: String(res.detail || '') }, 'journalStart');
-        } else noteStart();
+      if (res && res.ok && res.session) {
+        begin(stream, mime, res);
         return;
       }
-      begin(stream, mime, res);
+      stopTracks(stream);
+      applyStartFailure(classifyStart(res));
     }).catch(function () {
       stopTracks(stream);
-      noteStart();
+      applyStartFailure(classifyStart(null));
     });
   }).catch(function (err) {
     reportError(err || { name: 'Error' }, 'getUserMedia');
   });
 }
 
-function noteStart(text) {
+// One shape for a journalStart that did not return a session.
+// {screen:'expired'} or {note, diag?}. A network failure is classifyStart(null).
+function classifyStart(res) {
+  if (res && res.error === 'unauthorized') return { screen: 'expired' };
+  if (res && res.error) {
+    var note = 'Could not start: ' + res.error;
+    if (res.detail) note += ' \u2014 ' + res.detail;
+    return {
+      note: note.slice(0, NOTE_MAX),
+      diag: { name: 'start:' + res.error, message: res.detail || '' }
+    };
+  }
+  // No error field, including ok:true with no session, and a missing response.
+  return { note: 'Could not start. Open Journal from Dan OS again.' };
+}
+
+function applyStartFailure(failure) {
+  if (failure.screen === 'expired') {
+    show('expired');
+    return;
+  }
   show('record');
-  document.getElementById('page').appendChild(el('p', 'note', text || 'Could not start. Open Journal from Dan OS again.'));
+  document.getElementById('page').appendChild(el('p', 'note', failure.note));
+  if (failure.diag) reportQuiet(failure.diag, 'journalStart');
 }
 
 // Send a diagnostic report without changing the screen, so Record stays usable for a retry.
 function reportQuiet(err, where) {
-  return collect(err, where).then(function (info) {
-    info.result = 'fail';
-    var body = { action: 'journalDiag', ticket: '' };
-    var k;
-    for (k in info) body[k] = info[k];
-    return post(body);
+  return sendDiag(err, where, 'fail').then(function (out) {
+    return out.sent;
   }).catch(function () {});
 }
 
@@ -985,18 +999,24 @@ function collect(err, where) {
 
 function reportError(err, where) { return reportResult(err, where); }
 
-function reportResult(err, where) {
-  var good = !!(err && err.ok);
+function sendDiag(err, where, result) {
   return collect(err, where).then(function (info) {
-    info.result = good ? 'ok' : 'fail';
-    show('diag', { good: good, info: info, status: 'Sending report…' });
+    info.result = result;
     var body = { action: 'journalDiag', ticket: ticket || '' };
     var k;
     for (k in info) body[k] = info[k];
-    return post(body).then(function (res) {
-      show('diag', { good: good, info: info, status: res && res.ok ? 'Report saved. Dan\u2019s helper can see it.' : 'Report not saved (the save endpoint has not been updated yet). Screenshot this screen.' });
+    return { info: info, sent: post(body) };
+  });
+}
+
+function reportResult(err, where) {
+  var good = !!(err && err.ok);
+  return sendDiag(err, where, good ? 'ok' : 'fail').then(function (out) {
+    show('diag', { good: good, info: out.info, status: 'Sending report…' });
+    return out.sent.then(function (res) {
+      show('diag', { good: good, info: out.info, status: res && res.ok ? 'Report saved. Dan\u2019s helper can see it.' : 'Report not saved (the save endpoint has not been updated yet). Screenshot this screen.' });
     }).catch(function () {
-      show('diag', { good: good, info: info, status: 'Report not sent (offline or blocked). Screenshot this screen.' });
+      show('diag', { good: good, info: out.info, status: 'Report not sent (offline or blocked). Screenshot this screen.' });
     });
   });
 }
